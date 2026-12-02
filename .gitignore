@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*/dist/
+
+# Local SQLite DB & runtime data
+server/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Environment & logs
+.env
+.env.local
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

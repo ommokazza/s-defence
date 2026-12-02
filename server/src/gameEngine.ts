@@ -1,0 +1,838 @@
+import {
+  BossDropItem,
+  buildPathTileSet,
+  DamageElement,
+  ENEMY_MAP,
+  GamePlayerState,
+  GameSnapshot,
+  getUpgradeCost,
+  getWavePlan,
+  MATERIALS,
+  MaterialTier,
+  PlacedTrapSnapshot,
+  PlayerProfile,
+  RELICS,
+  RelicType,
+  rollBossDrop,
+  STAGE_MAP,
+  StageDefinition,
+  SupportBuffSpec,
+  TRAP_MAP,
+} from '@s-defence/shared';
+
+interface InternalTrap {
+  id: string;
+  trapId: string;
+  ownerId: string;
+  ownerIndex: 0 | 1;
+  gx: number;
+  gy: number;
+  materialTier: MaterialTier;
+  investedGold: number;
+  totalDamage: number;
+  totalGoldEarned: number;
+  cooldownTimer: number;
+  incomeTimer: number;
+  lastFireAt: number;
+}
+
+interface InternalEnemy {
+  id: string;
+  defId: string;
+  name: string;
+  style: GameSnapshot['enemies'][number]['style'];
+  x: number;
+  y: number;
+  waypointIndex: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  rewardGold: number;
+  towerDamage: number;
+  isBoss: boolean;
+  bossTier?: 'mid' | 'major' | 'final';
+  poisonRemaining: number;
+  poisonDps: number;
+  frostRemaining: number;
+  burnRemaining: number;
+  burnDps: number;
+  dotTickTimer: number;
+}
+
+interface InternalProjectile {
+  id: string;
+  ownerId: string;
+  trapId: string;
+  sourceTrapInternalId: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  targetEnemyId: string;
+  damage: number;
+  element: DamageElement;
+  isAoe: boolean;
+  aoeRadius: number;
+  progress: number;
+}
+
+interface InternalEffect {
+  id: string;
+  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn';
+  x: number;
+  y: number;
+  radius: number;
+  element: DamageElement;
+  ttl: number;
+  text?: string;
+}
+
+interface SpawnQueueItem {
+  enemyId: string;
+  hpMultiplier: number;
+  delay: number;
+}
+
+export class GameEngine {
+  public readonly roomCode: string;
+  public readonly stage: StageDefinition;
+  public readonly mode: 'solo' | 'coop';
+  private readonly pathSet: Set<string>;
+
+  public status: 'lobby' | 'playing' | 'victory' | 'defeat' = 'lobby';
+  public phase: 'prep' | 'combat' = 'prep';
+  public prepRemaining: number;
+  public wave = 0;
+  public readonly maxWaves = 50;
+  public wave50ExpandUnlocked = false;
+  public towerHp: number;
+  public gameSpeed: 1 | 2 = 1;
+
+  public players: GamePlayerState[] = [];
+  private playerRelics: Record<string, Record<RelicType, number>> = {};
+  private traps: InternalTrap[] = [];
+  private enemies: InternalEnemy[] = [];
+  private projectiles: InternalProjectile[] = [];
+  private effects: InternalEffect[] = [];
+  private spawnQueue: SpawnQueueItem[] = [];
+  private bossDropsEarned: BossDropItem[] = [];
+
+  private passiveGoldTimer = 0;
+  private spawnTimer = 0;
+  private waveClearDelay = 0;
+  private bannerText: string | null = null;
+  private bannerTimer = 0;
+  private elapsedTime = 0;
+  private nextIdCounter = 1;
+  private onFinish?: (snapshot: GameSnapshot) => void;
+  private finishedNotified = false;
+
+  constructor(
+    roomCode: string,
+    stageId: string,
+    mode: 'solo' | 'coop',
+    onFinish?: (snapshot: GameSnapshot) => void
+  ) {
+    this.roomCode = roomCode;
+    this.stage = STAGE_MAP[stageId] || STAGE_MAP['stage_1'];
+    this.mode = mode;
+    this.pathSet = buildPathTileSet(this.stage.waypoints);
+    this.prepRemaining = this.stage.prepSeconds;
+    this.towerHp = this.stage.towerMaxHp;
+    this.onFinish = onFinish;
+  }
+
+  private nextId(prefix: string): string {
+    return `${prefix}_${this.nextIdCounter++}`;
+  }
+
+  public addPlayer(profile: PlayerProfile): GamePlayerState {
+    const existing = this.players.find((p) => p.playerId === profile.id);
+    if (existing) return existing;
+    if (this.players.length >= (this.mode === 'solo' ? 1 : 2)) {
+      throw new Error('방이 가득 찼습니다.');
+    }
+    const idx = this.players.length as 0 | 1;
+    const bonusGold = (profile.relics.start_gold_flat || 0) * RELICS.start_gold_flat.bonusPerStack;
+    const state: GamePlayerState = {
+      playerId: profile.id,
+      nickname: profile.nickname,
+      playerIndex: idx,
+      gold: this.stage.startGold + bonusGold,
+      trapCount: 0,
+      trapLimit: this.stage.baseTrapLimit,
+      extraLimitPurchased: 0,
+      deckTrapIds: [...profile.deckTrapIds],
+      ready: true,
+    };
+    this.players.push(state);
+    this.playerRelics[profile.id] = { ...profile.relics };
+    return state;
+  }
+
+  public startGame(): void {
+    if (this.status !== 'lobby') return;
+    if (this.mode === 'coop' && this.players.length < 2) {
+      throw new Error('2인 협동 모드는 2명이 모두 입장해야 시작할 수 있습니다.');
+    }
+    this.status = 'playing';
+    this.phase = 'prep';
+    this.prepRemaining = this.stage.prepSeconds;
+    this.wave = 0;
+    this.bannerText = `준비 시간 ${this.stage.prepSeconds}초! 함정을 배치하세요 (자동 수입 대기 중)`;
+    this.bannerTimer = 4.5;
+  }
+
+  public setSpeed(speed: 1 | 2): void {
+    this.gameSpeed = speed;
+  }
+
+  public placeTrap(playerId: string, trapId: string, gx: number, gy: number): void {
+    if (this.status !== 'playing') throw new Error('게임 진행 중이 아닙니다.');
+    const player = this.players.find((p) => p.playerId === playerId);
+    if (!player) throw new Error('플레이어를 찾을 수 없습니다.');
+    if (!player.deckTrapIds.includes(trapId)) {
+      throw new Error('덱에 편성된 함정만 설치할 수 있습니다.');
+    }
+    const def = TRAP_MAP[trapId];
+    if (!def) throw new Error('존재하지 않는 함정입니다.');
+
+    if (gx < 0 || gx >= this.stage.cols || gy < 0 || gy >= this.stage.rows) {
+      throw new Error('맵 범위를 벗어났습니다.');
+    }
+    const isPath = this.pathSet.has(`${gx},${gy}`);
+    if (def.placement === 'path' && !isPath) {
+      throw new Error('근거리 함정은 적 이동 경로 위에만 설치할 수 있습니다.');
+    }
+    if (def.placement === 'ground' && isPath) {
+      throw new Error('원거리·경제·지원 함정은 경로 밖 타일에만 설치할 수 있습니다.');
+    }
+    if (this.traps.some((t) => t.gx === gx && t.gy === gy)) {
+      throw new Error('이미 다른 함정이 설치된 위치입니다.');
+    }
+    if (player.trapCount >= player.trapLimit) {
+      throw new Error(`설치 한도(${player.trapLimit}개)에 도달했습니다.`);
+    }
+    if (player.gold < def.cost) {
+      throw new Error('골드가 부족합니다.');
+    }
+
+    player.gold -= def.cost;
+    player.trapCount += 1;
+    this.traps.push({
+      id: this.nextId('trap'),
+      trapId,
+      ownerId: playerId,
+      ownerIndex: player.playerIndex,
+      gx,
+      gy,
+      materialTier: 1,
+      investedGold: def.cost,
+      totalDamage: 0,
+      totalGoldEarned: 0,
+      cooldownTimer: 0,
+      incomeTimer: def.incomeInterval || 4.0,
+      lastFireAt: -10,
+    });
+  }
+
+  public upgradeTrap(playerId: string, placedId: string): void {
+    if (this.status !== 'playing') throw new Error('게임 진행 중이 아닙니다.');
+    const trap = this.traps.find((t) => t.id === placedId);
+    if (!trap) throw new Error('함정을 찾을 수 없습니다.');
+    if (trap.ownerId !== playerId) throw new Error('본인의 함정만 업그레이드할 수 있습니다.');
+    const def = TRAP_MAP[trap.trapId];
+    const cost = getUpgradeCost(def, trap.materialTier);
+    if (cost === null) throw new Error('이미 최고 단계(무지개)입니다.');
+
+    const player = this.players.find((p) => p.playerId === playerId)!;
+    if (player.gold < cost) throw new Error('업그레이드 골드가 부족합니다.');
+
+    player.gold -= cost;
+    trap.investedGold += cost;
+    trap.materialTier = (trap.materialTier + 1) as MaterialTier;
+  }
+
+  public sellTrap(playerId: string, placedId: string): void {
+    if (this.status !== 'playing') throw new Error('게임 진행 중이 아닙니다.');
+    const idx = this.traps.findIndex((t) => t.id === placedId);
+    if (idx === -1) throw new Error('함정을 찾을 수 없습니다.');
+    const trap = this.traps[idx];
+    if (trap.ownerId !== playerId) throw new Error('본인의 함정만 판매할 수 있습니다.');
+
+    const player = this.players.find((p) => p.playerId === playerId)!;
+    const refund = Math.round(trap.investedGold * 0.7);
+    player.gold += refund;
+    player.trapCount = Math.max(0, player.trapCount - 1);
+    this.traps.splice(idx, 1);
+  }
+
+  public expandTrapLimit(playerId: string): void {
+    if (this.status !== 'playing') throw new Error('게임 진행 중이 아닙니다.');
+    if (!this.wave50ExpandUnlocked) {
+      throw new Error('50 웨이브 도달 시에만 설치 한도를 확장할 수 있습니다.');
+    }
+    const player = this.players.find((p) => p.playerId === playerId);
+    if (!player) throw new Error('플레이어를 찾을 수 없습니다.');
+    if (player.extraLimitPurchased >= this.stage.wave50MaxExtraLimit) {
+      throw new Error('최대 확장 한도에 도달했습니다.');
+    }
+    if (player.gold < this.stage.wave50ExpandCost) {
+      throw new Error('골드가 부족합니다.');
+    }
+    player.gold -= this.stage.wave50ExpandCost;
+    player.extraLimitPurchased += 1;
+    player.trapLimit += 1;
+  }
+
+  private computeAppliedBuffs(trap: InternalTrap): SupportBuffSpec {
+    const def = TRAP_MAP[trap.trapId];
+    // Support traps CANNOT buff other support traps
+    if (def.category === 'support') return {};
+
+    const total: SupportBuffSpec = {};
+    for (const other of this.traps) {
+      if (other.id === trap.id) continue;
+      const otherDef = TRAP_MAP[other.trapId];
+      if (otherDef.category !== 'support' || !otherDef.supportBuff) continue;
+
+      const dist = Math.hypot(other.gx - trap.gx, other.gy - trap.gy);
+      const supportMatMult = MATERIALS[other.materialTier].statMultiplier;
+      const relicMult =
+        1 +
+        ((this.playerRelics[other.ownerId]?.support_power_pct || 0) *
+          RELICS.support_power_pct.bonusPerStack) /
+          100;
+      const effectiveSupportRange = otherDef.baseRange + (other.materialTier - 1) * 0.15;
+
+      if (dist <= effectiveSupportRange) {
+        // Scale buff modestly with material tier
+        const tierFactor = (1 + (supportMatMult - 1) * 0.28) * relicMult;
+        if (otherDef.supportBuff.attackPct) {
+          total.attackPct = (total.attackPct || 0) + otherDef.supportBuff.attackPct * tierFactor;
+        }
+        if (otherDef.supportBuff.speedPct) {
+          total.speedPct = (total.speedPct || 0) + otherDef.supportBuff.speedPct * tierFactor;
+        }
+        if (otherDef.supportBuff.rangePct) {
+          total.rangePct = (total.rangePct || 0) + otherDef.supportBuff.rangePct * tierFactor;
+        }
+        if (otherDef.supportBuff.economyPct) {
+          total.economyPct = (total.economyPct || 0) + otherDef.supportBuff.economyPct * tierFactor;
+        }
+      }
+    }
+    return total;
+  }
+
+  private getEffectiveStats(trap: InternalTrap) {
+    const def = TRAP_MAP[trap.trapId];
+    const matMult = MATERIALS[trap.materialTier].statMultiplier;
+    const buffs = this.computeAppliedBuffs(trap);
+    const relics = this.playerRelics[trap.ownerId] || {};
+
+    let relicDmgMult = 1;
+    if (def.category === 'ranged') {
+      relicDmgMult += ((relics.ranged_dmg_pct || 0) * RELICS.ranged_dmg_pct.bonusPerStack) / 100;
+    } else if (def.category === 'melee') {
+      relicDmgMult += ((relics.melee_dmg_pct || 0) * RELICS.melee_dmg_pct.bonusPerStack) / 100;
+    }
+
+    const relicEcoMult =
+      1 + ((relics.economy_gain_pct || 0) * RELICS.economy_gain_pct.bonusPerStack) / 100;
+
+    const effectiveDamage = Math.round(
+      def.baseDamage * matMult * (1 + (buffs.attackPct || 0)) * relicDmgMult
+    );
+    const effectiveCooldown = Math.max(
+      0.18,
+      def.baseCooldown / (1 + (buffs.speedPct || 0))
+    );
+    const effectiveRange = Number(
+      (
+        (def.baseRange + (trap.materialTier - 1) * 0.12) *
+        (1 + (buffs.rangePct || 0))
+      ).toFixed(2)
+    );
+    const effectiveIncome = def.baseIncome
+      ? Math.round(def.baseIncome * matMult * (1 + (buffs.economyPct || 0)) * relicEcoMult)
+      : 0;
+
+    return {
+      effectiveDamage,
+      effectiveCooldown,
+      effectiveRange,
+      effectiveIncome,
+      appliedBuffs: buffs,
+    };
+  }
+
+  private startNextWave(): void {
+    this.wave += 1;
+    if (this.wave === 50) {
+      this.wave50ExpandUnlocked = true;
+    }
+    const plan = getWavePlan(this.wave, this.players.length);
+    this.spawnQueue = [];
+    for (const entry of plan.entries) {
+      for (let i = 0; i < entry.count; i++) {
+        this.spawnQueue.push({
+          enemyId: entry.enemyId,
+          hpMultiplier: entry.hpMultiplier,
+          delay: entry.interval,
+        });
+      }
+    }
+    this.spawnTimer = 0.2;
+    if (plan.bossNotice) {
+      this.bannerText = plan.bossNotice;
+      this.bannerTimer = 5.0;
+    } else {
+      this.bannerText = `Wave ${this.wave} 시작!`;
+      this.bannerTimer = 2.5;
+    }
+  }
+
+  public step(rawDt: number): void {
+    if (this.status !== 'playing') return;
+    const dt = rawDt * this.gameSpeed;
+    this.elapsedTime += dt;
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= rawDt;
+      if (this.bannerTimer <= 0) this.bannerText = null;
+    }
+
+    // Effects decay
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      this.effects[i].ttl -= dt;
+      if (this.effects[i].ttl <= 0) this.effects.splice(i, 1);
+    }
+
+    // Phase: 15s prep (NO passive gold, NO spawns)
+    if (this.phase === 'prep') {
+      this.prepRemaining = Math.max(0, this.prepRemaining - dt);
+      if (this.prepRemaining <= 0) {
+        this.phase = 'combat';
+        this.passiveGoldTimer = 0;
+        this.startNextWave();
+      }
+      return;
+    }
+
+    // Combat phase: +1 gold per 1 second
+    this.passiveGoldTimer += dt;
+    while (this.passiveGoldTimer >= 1.0) {
+      this.passiveGoldTimer -= 1.0;
+      for (const p of this.players) {
+        p.gold += 1;
+      }
+    }
+
+    // Wave spawning
+    if (this.spawnQueue.length > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        const next = this.spawnQueue.shift()!;
+        this.spawnEnemy(next.enemyId, next.hpMultiplier);
+        this.spawnTimer = this.spawnQueue.length > 0 ? this.spawnQueue[0].delay : 0;
+      }
+    } else if (this.enemies.length === 0) {
+      if (this.wave >= this.maxWaves) {
+        this.finishGame(true);
+        return;
+      }
+      this.waveClearDelay += dt;
+      if (this.waveClearDelay >= 2.5) {
+        this.waveClearDelay = 0;
+        this.startNextWave();
+      }
+    }
+
+    // Traps tick (economy + combat)
+    this.stepTraps(dt);
+
+    // Projectiles tick
+    this.stepProjectiles(dt);
+
+    // Enemies tick (DoT + movement)
+    this.stepEnemies(dt);
+
+    if (this.towerHp <= 0) {
+      this.towerHp = 0;
+      this.finishGame(false);
+    }
+  }
+
+  private spawnEnemy(enemyId: string, hpMultiplier: number): void {
+    const def = ENEMY_MAP[enemyId];
+    if (!def) return;
+    const start = this.stage.waypoints[0];
+    const maxHp = Math.round(def.baseHp * hpMultiplier);
+    this.enemies.push({
+      id: this.nextId('mob'),
+      defId: def.id,
+      name: def.name,
+      style: def.style,
+      x: start.x,
+      y: start.y,
+      waypointIndex: 1,
+      hp: maxHp,
+      maxHp,
+      speed: def.speed,
+      rewardGold: def.rewardGold,
+      towerDamage: def.towerDamage,
+      isBoss: def.isBoss,
+      bossTier: def.bossTier,
+      poisonRemaining: 0,
+      poisonDps: 0,
+      frostRemaining: 0,
+      burnRemaining: 0,
+      burnDps: 0,
+      dotTickTimer: 0.5,
+    });
+    if (def.isBoss) {
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: 'boss_spawn',
+        x: start.x,
+        y: start.y,
+        radius: 1.5,
+        element: 'fire',
+        ttl: 1.2,
+      });
+    }
+  }
+
+  private stepTraps(dt: number): void {
+    for (const trap of this.traps) {
+      const def = TRAP_MAP[trap.trapId];
+      const stats = this.getEffectiveStats(trap);
+
+      if (def.category === 'economy') {
+        trap.incomeTimer -= dt;
+        if (trap.incomeTimer <= 0) {
+          trap.incomeTimer += def.incomeInterval || 4.0;
+          const owner = this.players.find((p) => p.playerId === trap.ownerId);
+          if (owner && stats.effectiveIncome > 0) {
+            owner.gold += stats.effectiveIncome;
+            trap.totalGoldEarned += stats.effectiveIncome;
+            this.effects.push({
+              id: this.nextId('fx'),
+              kind: 'gold_pop',
+              x: trap.gx,
+              y: trap.gy - 0.3,
+              radius: 0.4,
+              element: 'physical',
+              ttl: 0.8,
+              text: `+${stats.effectiveIncome}G`,
+            });
+          }
+        }
+        continue;
+      }
+
+      if (def.category === 'support') continue;
+
+      trap.cooldownTimer = Math.max(0, trap.cooldownTimer - dt);
+      if (trap.cooldownTimer > 0) continue;
+
+      if (def.category === 'ranged') {
+        const target = this.findTargetInRange(trap.gx, trap.gy, stats.effectiveRange);
+        if (target) {
+          trap.cooldownTimer = stats.effectiveCooldown;
+          trap.lastFireAt = this.elapsedTime;
+          this.projectiles.push({
+            id: this.nextId('proj'),
+            ownerId: trap.ownerId,
+            trapId: trap.trapId,
+            sourceTrapInternalId: trap.id,
+            fromX: trap.gx,
+            fromY: trap.gy,
+            toX: target.x,
+            toY: target.y,
+            targetEnemyId: target.id,
+            damage: stats.effectiveDamage,
+            element: def.element,
+            isAoe: def.isAoe,
+            aoeRadius: def.aoeRadius || 1.2,
+            progress: 0,
+          });
+        }
+      } else if (def.category === 'melee') {
+        const inRange = this.enemies.filter(
+          (e) => Math.hypot(e.x - trap.gx, e.y - trap.gy) <= stats.effectiveRange
+        );
+        if (inRange.length > 0) {
+          trap.cooldownTimer = stats.effectiveCooldown;
+          trap.lastFireAt = this.elapsedTime;
+          const targets = def.isAoe ? inRange : [inRange[0]];
+          for (const e of targets) {
+            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap);
+          }
+          if (def.isAoe) {
+            this.effects.push({
+              id: this.nextId('fx'),
+              kind: 'aoe_ring',
+              x: trap.gx,
+              y: trap.gy,
+              radius: def.aoeRadius || stats.effectiveRange,
+              element: def.element,
+              ttl: 0.35,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private findTargetInRange(gx: number, gy: number, range: number): InternalEnemy | null {
+    let best: InternalEnemy | null = null;
+    let bestProgress = -1;
+    for (const e of this.enemies) {
+      const dist = Math.hypot(e.x - gx, e.y - gy);
+      if (dist <= range) {
+        // Prioritize enemy furthest along path
+        const progress = e.waypointIndex * 100 - this.distToNextWaypoint(e);
+        if (progress > bestProgress) {
+          bestProgress = progress;
+          best = e;
+        }
+      }
+    }
+    return best;
+  }
+
+  private distToNextWaypoint(e: InternalEnemy): number {
+    const wp = this.stage.waypoints[e.waypointIndex];
+    if (!wp) return 0;
+    return Math.hypot(wp.x - e.x, wp.y - e.y);
+  }
+
+  private stepProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      const target = this.enemies.find((e) => e.id === p.targetEnemyId);
+      if (target) {
+        p.toX = target.x;
+        p.toY = target.y;
+      }
+      p.progress += dt * 4.5;
+      if (p.progress >= 1) {
+        const sourceTrap = this.traps.find((t) => t.id === p.sourceTrapInternalId);
+        if (p.isAoe) {
+          const hitList = this.enemies.filter(
+            (e) => Math.hypot(e.x - p.toX, e.y - p.toY) <= p.aoeRadius
+          );
+          for (const e of hitList) {
+            this.applyDamageToEnemy(e, p.damage, p.element, sourceTrap);
+          }
+          this.effects.push({
+            id: this.nextId('fx'),
+            kind: 'aoe_ring',
+            x: p.toX,
+            y: p.toY,
+            radius: p.aoeRadius,
+            element: p.element,
+            ttl: 0.4,
+          });
+        } else if (target) {
+          this.applyDamageToEnemy(target, p.damage, p.element, sourceTrap);
+          this.effects.push({
+            id: this.nextId('fx'),
+            kind: 'hit',
+            x: target.x,
+            y: target.y,
+            radius: 0.35,
+            element: p.element,
+            ttl: 0.25,
+          });
+        }
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private applyDamageToEnemy(
+    enemy: InternalEnemy,
+    damage: number,
+    element: DamageElement,
+    sourceTrap?: InternalTrap
+  ): void {
+    if (enemy.hp <= 0) return;
+    enemy.hp -= damage;
+    if (sourceTrap) {
+      sourceTrap.totalDamage += damage;
+    }
+
+    if (element === 'poison') {
+      enemy.poisonRemaining = 4.0;
+      enemy.poisonDps = Math.max(enemy.poisonDps, Math.round(damage * 0.45));
+    } else if (element === 'frost') {
+      enemy.frostRemaining = 2.8;
+    } else if (element === 'fire') {
+      enemy.burnRemaining = 2.5;
+      enemy.burnDps = Math.max(enemy.burnDps, Math.round(damage * 0.55));
+    }
+
+    if (enemy.hp <= 0) {
+      this.handleEnemyKilled(enemy);
+    }
+  }
+
+  private handleEnemyKilled(enemy: InternalEnemy): void {
+    // Award kill gold to all players in coop so there is no kill-steal friction
+    const reward =
+      this.players.length >= 2 ? Math.max(2, Math.round(enemy.rewardGold * 0.75)) : enemy.rewardGold;
+    for (const p of this.players) {
+      p.gold += reward;
+    }
+    if (enemy.isBoss && enemy.bossTier) {
+      const drop = rollBossDrop(enemy.bossTier);
+      this.bossDropsEarned.push(drop);
+      this.bannerText = `보스 처치 보상 획득: ${drop.name}!`;
+      this.bannerTimer = 4.5;
+    }
+  }
+
+  private stepEnemies(dt: number): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.hp <= 0) {
+        this.enemies.splice(i, 1);
+        continue;
+      }
+
+      // Status effects
+      if (e.frostRemaining > 0) e.frostRemaining = Math.max(0, e.frostRemaining - dt);
+      if (e.poisonRemaining > 0) e.poisonRemaining = Math.max(0, e.poisonRemaining - dt);
+      if (e.burnRemaining > 0) e.burnRemaining = Math.max(0, e.burnRemaining - dt);
+
+      e.dotTickTimer -= dt;
+      if (e.dotTickTimer <= 0) {
+        e.dotTickTimer += 0.5;
+        let dot = 0;
+        if (e.poisonRemaining > 0) dot += e.poisonDps * 0.5;
+        if (e.burnRemaining > 0) dot += e.burnDps * 0.5;
+        if (dot > 0) {
+          e.hp -= dot;
+          if (e.hp <= 0) {
+            this.handleEnemyKilled(e);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+        }
+      }
+
+      // Movement along waypoints
+      const speedMult = e.frostRemaining > 0 ? 0.58 : 1.0;
+      let moveDist = e.speed * speedMult * dt;
+      while (moveDist > 0 && e.waypointIndex < this.stage.waypoints.length) {
+        const target = this.stage.waypoints[e.waypointIndex];
+        const dx = target.x - e.x;
+        const dy = target.y - e.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= moveDist) {
+          e.x = target.x;
+          e.y = target.y;
+          moveDist -= dist;
+          e.waypointIndex += 1;
+        } else {
+          e.x += (dx / dist) * moveDist;
+          e.y += (dy / dist) * moveDist;
+          moveDist = 0;
+        }
+      }
+
+      if (e.waypointIndex >= this.stage.waypoints.length) {
+        this.towerHp = Math.max(0, this.towerHp - e.towerDamage);
+        this.enemies.splice(i, 1);
+      }
+    }
+  }
+
+  private finishGame(victory: boolean): void {
+    if (this.finishedNotified) return;
+    this.finishedNotified = true;
+    this.status = victory ? 'victory' : 'defeat';
+    this.bannerText = victory ? '승리! 모든 50 웨이브를 막아냈습니다!' : '패배... 타워가 파괴되었습니다.';
+    this.bannerTimer = 10;
+
+    if (this.onFinish) {
+      this.onFinish(this.getSnapshot());
+    }
+  }
+
+  public getSnapshot(resultSummary?: GameSnapshot['resultSummary']): GameSnapshot {
+    const trapsSnapshot: PlacedTrapSnapshot[] = this.traps.map((t) => {
+      const def = TRAP_MAP[t.trapId];
+      const stats = this.getEffectiveStats(t);
+      return {
+        id: t.id,
+        trapId: t.trapId,
+        ownerId: t.ownerId,
+        ownerIndex: t.ownerIndex,
+        gx: t.gx,
+        gy: t.gy,
+        materialTier: t.materialTier,
+        totalDamage: Math.round(t.totalDamage),
+        totalGoldEarned: t.totalGoldEarned,
+        effectiveDamage: stats.effectiveDamage,
+        effectiveCooldown: Number(stats.effectiveCooldown.toFixed(2)),
+        effectiveRange: stats.effectiveRange,
+        effectiveIncome: stats.effectiveIncome,
+        appliedBuffs: stats.appliedBuffs,
+        upgradeCost: getUpgradeCost(def, t.materialTier),
+        sellRefund: Math.round(t.investedGold * 0.7),
+        lastFireAt: t.lastFireAt,
+      };
+    });
+
+    return {
+      roomCode: this.roomCode,
+      stageId: this.stage.id,
+      mode: this.mode,
+      status: this.status,
+      phase: this.phase,
+      prepRemaining: Number(this.prepRemaining.toFixed(1)),
+      wave: this.wave,
+      maxWaves: this.maxWaves,
+      wave50ExpandUnlocked: this.wave50ExpandUnlocked,
+      towerHp: Math.round(this.towerHp),
+      towerMaxHp: this.towerHp > 0 ? this.stage.towerMaxHp : this.stage.towerMaxHp,
+      players: this.players.map((p) => ({ ...p })),
+      traps: trapsSnapshot,
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        defId: e.defId,
+        name: e.name,
+        style: e.style,
+        x: Number(e.x.toFixed(3)),
+        y: Number(e.y.toFixed(3)),
+        hp: Math.max(0, Math.round(e.hp)),
+        maxHp: e.maxHp,
+        isBoss: e.isBoss,
+        bossTier: e.bossTier,
+        poisonRemaining: Number(e.poisonRemaining.toFixed(1)),
+        frostRemaining: Number(e.frostRemaining.toFixed(1)),
+        burnRemaining: Number(e.burnRemaining.toFixed(1)),
+      })),
+      projectiles: this.projectiles.map((p) => ({
+        id: p.id,
+        fromX: p.fromX,
+        fromY: p.fromY,
+        toX: p.toX,
+        toY: p.toY,
+        element: p.element,
+        isAoe: p.isAoe,
+        aoeRadius: p.aoeRadius,
+        progress: p.progress,
+      })),
+      effects: this.effects.map((fx) => ({ ...fx })),
+      bossDropsEarned: [...this.bossDropsEarned],
+      bannerText: this.bannerText,
+      gameSpeed: this.gameSpeed,
+      resultSummary,
+    };
+  }
+}
