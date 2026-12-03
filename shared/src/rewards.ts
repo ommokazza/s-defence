@@ -1,4 +1,35 @@
-import { BossDropItem, RelicDefinition, RelicType } from './types.js';
+import {
+  BossDropItem,
+  GachaTicketType,
+  RelicDefinition,
+  RelicType,
+  UnitGrade,
+} from './types.js';
+
+export const GACHA_GRADE_ORDER: UnitGrade[] = ['common', 'rare', 'epic', 'legendary'];
+
+export const GACHA_RATES: Record<GachaTicketType, Record<UnitGrade, number>> = {
+  normal: { common: 55, rare: 30, epic: 12, legendary: 3 },
+  lucky: { common: 10, rare: 35, epic: 38, legendary: 17 },
+};
+
+export const GACHA_DUPLICATE_REFUND: Record<UnitGrade, number> = {
+  common: 80,
+  rare: 140,
+  epic: 220,
+  legendary: 350,
+};
+
+export function rollGachaGrade(ticketType: GachaTicketType, rand = Math.random()): UnitGrade {
+  const rates = GACHA_RATES[ticketType];
+  let acc = 0;
+  const pct = rand * 100;
+  for (const grade of GACHA_GRADE_ORDER) {
+    acc += rates[grade];
+    if (pct < acc) return grade;
+  }
+  return 'legendary';
+}
 
 export const RELICS: Record<RelicType, RelicDefinition> = {
   ranged_dmg_pct: {
@@ -11,7 +42,7 @@ export const RELICS: Record<RelicType, RelicDefinition> = {
   melee_dmg_pct: {
     type: 'melee_dmg_pct',
     name: '강철 가시의 부적',
-    description: '모든 근거리 공격형 함정의 공격력이 영구적으로 증가합니다.',
+    description: '모든 근거리·베기형 함정의 공격력이 영구적으로 증가합니다.',
     bonusPerStack: 5,
     unit: '%',
   },
@@ -52,6 +83,7 @@ export const LEVEL_REWARDS: LevelRewardDef[] = [
   { level: 4, trapId: 'golden_bank', title: 'Lv.4 달성 보상: 황금 은행 (고급 경제)' },
   { level: 5, trapId: 'soul_cannon', title: 'Lv.5 달성 보상: 영혼 대포 (원거리·광역)' },
   { level: 6, trapId: 'abundance_altar', title: 'Lv.6 달성 보상: 풍요의 제단 (경제 지원형)' },
+  { level: 7, trapId: 'flame_katana', title: 'Lv.7 달성 보상: 화염 발도기 (베기·화염)' },
 ];
 
 export function xpNeededForLevel(level: number): number {
@@ -61,7 +93,8 @@ export function xpNeededForLevel(level: number): number {
 export function rollBossDrop(bossTier: 'mid' | 'major' | 'final'): BossDropItem {
   const roll = Math.random();
   const relicChance = bossTier === 'final' ? 0.05 : bossTier === 'major' ? 0.015 : 0.005;
-  const ticketChance = bossTier === 'final' ? 0.65 : bossTier === 'major' ? 0.45 : 0.25;
+  const luckyTicketChance = bossTier === 'final' ? 0.25 : bossTier === 'major' ? 0.14 : 0.04;
+  const ticketChance = bossTier === 'final' ? 0.45 : bossTier === 'major' ? 0.35 : 0.25;
 
   if (roll < relicChance) {
     const relic = RELIC_LIST[Math.floor(Math.random() * RELIC_LIST.length)];
@@ -76,13 +109,25 @@ export function rollBossDrop(bossTier: 'mid' | 'major' | 'final'): BossDropItem 
     };
   }
 
-  if (roll < relicChance + ticketChance) {
+  if (roll < relicChance + luckyTicketChance) {
+    const amount = bossTier === 'final' ? 2 : 1;
+    return {
+      id: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'lucky_gacha_ticket',
+      name: `행운 유닛 뽑기권 x${amount}`,
+      description: '영웅·전설 등급 확률이 크게 높은 특별 뽑기권입니다.',
+      amount,
+      rarity: 'mythic',
+    };
+  }
+
+  if (roll < relicChance + luckyTicketChance + ticketChance) {
     const amount = bossTier === 'final' ? 3 : bossTier === 'major' ? 2 : 1;
     return {
       id: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       kind: 'gacha_ticket',
-      name: `유닛 뽑기권 x${amount}`,
-      description: '로비의 뽑기 상점에서 희귀 함정을 뽑을 수 있습니다.',
+      name: `일반 유닛 뽑기권 x${amount}`,
+      description: '로비의 뽑기 상점에서 다양한 함정 유닛을 뽑을 수 있습니다.',
       amount,
       rarity: 'rare',
     };

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GameSnapshot, STAGE_MAP } from '@s-defence/shared';
+import { GameSnapshot } from '@s-defence/shared';
 import { renderGame } from './renderer';
 
 interface GameCanvasProps {
   snapshot: GameSnapshot;
   selectedTrapDefId: string | null;
   selectedPlacedId: string | null;
+  towerSelected: boolean;
   myPlayerId: string;
   onTileClick: (gx: number, gy: number) => void;
 }
@@ -14,6 +15,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   snapshot,
   selectedTrapDefId,
   selectedPlacedId,
+  towerSelected,
   myPlayerId,
   onTileClick,
 }) => {
@@ -23,6 +25,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     snapshot,
     selectedTrapDefId,
     selectedPlacedId,
+    towerSelected,
     hoverTile,
     myPlayerId,
   });
@@ -31,6 +34,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     snapshot,
     selectedTrapDefId,
     selectedPlacedId,
+    towerSelected,
     hoverTile,
     myPlayerId,
   };
@@ -69,7 +73,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const stage = STAGE_MAP[snapshot.stageId] || STAGE_MAP['stage_1'];
+    const stage = snapshot.stage;
     const tileSize = Math.min(rect.width / stage.cols, rect.height / stage.rows);
     const offsetX = (rect.width - tileSize * stage.cols) / 2;
     const offsetY = (rect.height - tileSize * stage.rows) / 2;

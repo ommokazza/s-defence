@@ -1,9 +1,10 @@
 import React from 'react';
-import { TrapDefinition } from '@s-defence/shared';
+import { GRADE_META, TrapDefinition } from '@s-defence/shared';
 
 const CATEGORY_META: Record<TrapDefinition['category'], { label: string; cls: string }> = {
   ranged: { label: '원거리', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
   melee: { label: '근거리', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+  slash: { label: '베기', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
   economy: { label: '경제', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
   support: { label: '지원', cls: 'bg-violet-500/20 text-violet-300 border-violet-500/40' },
 };
@@ -16,15 +17,19 @@ const ELEMENT_META: Record<TrapDefinition['element'], { label: string; cls: stri
 };
 
 export const TrapBadges: React.FC<{ trap: TrapDefinition }> = ({ trap }) => {
+  const grade = GRADE_META[trap.grade];
   const cat = CATEGORY_META[trap.category];
   const elem = ELEMENT_META[trap.element];
 
   return (
     <div className="flex flex-wrap gap-1">
+      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${grade.bgClass}`}>
+        {grade.label}
+      </span>
       <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${cat.cls}`}>
         {cat.label}
       </span>
-      {(trap.category === 'ranged' || trap.category === 'melee') && (
+      {(trap.category === 'ranged' || trap.category === 'melee' || trap.category === 'slash') && (
         <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${elem.cls}`}>
           {elem.label}
         </span>

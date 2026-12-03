@@ -77,9 +77,15 @@ export class RoomManager {
         const code = this.generateCode();
         const room: Room = {
           code,
-          engine: new GameEngine(code, msg.stageId, msg.mode, (finalSnap) => {
-            this.onGameFinished(room, finalSnap);
-          }),
+          engine: new GameEngine(
+            code,
+            msg.stageId,
+            msg.mode,
+            (finalSnap) => {
+              this.onGameFinished(room, finalSnap);
+            },
+            msg.customStage
+          ),
           sockets: new Map(),
           finalSummaryByPlayer: new Map(),
         };
@@ -143,6 +149,9 @@ export class RoomManager {
         case 'expand_trap_limit':
           room.engine.expandTrapLimit(msg.playerId);
           break;
+        case 'upgrade_tower':
+          room.engine.upgradeTower(msg.playerId, msg.stat);
+          break;
         case 'set_speed':
           room.engine.setSpeed(msg.speed);
           break;
@@ -157,23 +166,21 @@ export class RoomManager {
   private onGameFinished(room: Room, finalSnap: GameSnapshot): void {
     const victory = finalSnap.status === 'victory';
     const wavesCleared = victory ? finalSnap.wave : Math.max(0, finalSnap.wave - 1);
-    const baseGold = wavesCleared * 12 + (victory ? 250 : 20);
-    const baseXp = wavesCleared * 18 + (victory ? 300 : 25);
+    const isCustom = Boolean(room.engine.stage.isCustom);
+    const rewardScale = isCustom ? 0.3 : 1.0;
+    const baseGold = Math.round((wavesCleared * 12 + (victory ? 250 : 20)) * rewardScale);
+    const baseXp = Math.round((wavesCleared * 18 + (victory ? 300 : 25)) * rewardScale);
+    const drops = isCustom ? [] : finalSnap.bossDropsEarned;
 
     for (const p of finalSnap.players) {
       try {
-        const res = applyGameRewards(
-          p.playerId,
-          baseGold,
-          baseXp,
-          finalSnap.bossDropsEarned
-        );
+        const res = applyGameRewards(p.playerId, baseGold, baseXp, drops);
         room.finalSummaryByPlayer.set(p.playerId, {
           victory,
           wavesCleared,
           lobbyGoldEarned: res.finalGold,
           xpEarned: res.finalXp,
-          bossDrops: finalSnap.bossDropsEarned,
+          bossDrops: drops,
         });
       } catch (e) {
         console.error('Failed to apply rewards for', p.playerId, e);

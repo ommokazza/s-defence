@@ -3,12 +3,16 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   BossDropItem,
+  GACHA_DUPLICATE_REFUND,
+  GachaTicketType,
   LEVEL_REWARDS,
   PlayerProfile,
   RelicType,
+  rollGachaGrade,
   STARTER_TRAP_IDS,
   TRAP_MAP,
   TRAPS,
+  UnitGrade,
   xpNeededForLevel,
 } from '@s-defence/shared';
 
@@ -29,6 +33,8 @@ db.exec(`
     xp INTEGER NOT NULL DEFAULT 0,
     lobby_gold INTEGER NOT NULL DEFAULT 300,
     gacha_tickets INTEGER NOT NULL DEFAULT 1,
+    lucky_gacha_tickets INTEGER NOT NULL DEFAULT 0,
+    redeemed_codes TEXT NOT NULL DEFAULT '[]',
     unlocked_traps TEXT NOT NULL,
     deck_traps TEXT NOT NULL,
     claimed_rewards TEXT NOT NULL DEFAULT '[]',
@@ -41,6 +47,16 @@ db.exec(`
   );
 `);
 
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('players', 'lucky_gacha_tickets', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('players', 'redeemed_codes', "TEXT NOT NULL DEFAULT '[]'");
+
 interface PlayerRow {
   id: string;
   sync_code: string;
@@ -49,6 +65,8 @@ interface PlayerRow {
   xp: number;
   lobby_gold: number;
   gacha_tickets: number;
+  lucky_gacha_tickets: number;
+  redeemed_codes: string;
   unlocked_traps: string;
   deck_traps: string;
   claimed_rewards: string;
@@ -78,6 +96,8 @@ function rowToProfile(row: PlayerRow): PlayerProfile {
     xpToNext: xpNeededForLevel(row.level),
     lobbyGold: row.lobby_gold,
     gachaTickets: row.gacha_tickets,
+    luckyGachaTickets: row.lucky_gacha_tickets ?? 0,
+    redeemedCodes: JSON.parse(row.redeemed_codes || '[]'),
     unlockedTrapIds: JSON.parse(row.unlocked_traps),
     deckTrapIds: JSON.parse(row.deck_traps),
     claimedLevelRewards: JSON.parse(row.claimed_rewards),
@@ -116,9 +136,10 @@ export function createPlayer(nickname = '수호자'): PlayerProfile {
   const stmt = db.prepare(`
     INSERT INTO players (
       id, sync_code, nickname, level, xp, lobby_gold, gacha_tickets,
+      lucky_gacha_tickets, redeemed_codes,
       unlocked_traps, deck_traps, claimed_rewards, gold_potions, xp_potions,
       active_gold_boost, active_xp_boost, relics, created_at
-    ) VALUES (?, ?, ?, 1, 0, 300, 1, ?, ?, '[]', 0, 0, 0, 0, ?, ?)
+    ) VALUES (?, ?, ?, 1, 0, 300, 1, 0, '[]', ?, ?, '[]', 0, 0, 0, 0, ?, ?)
   `);
   stmt.run(
     id,
@@ -224,22 +245,32 @@ export function claimLevelReward(playerId: string, level: number): PlayerProfile
 export interface GachaResult {
   profile: PlayerProfile;
   trapId: string;
+  grade: UnitGrade;
+  ticketType: GachaTicketType;
   isDuplicate: boolean;
   refundGold: number;
 }
 
-export function useGachaTicket(playerId: string): GachaResult {
+export function useGachaTicket(
+  playerId: string,
+  ticketType: GachaTicketType = 'normal'
+): GachaResult {
   const profile = getPlayer(playerId);
   if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
-  if (profile.gachaTickets < 1) throw new Error('유닛 뽑기권이 부족합니다.');
 
-  const pool = TRAPS.filter((t) => t.unlockSource === 'gacha' || t.unlockSource === 'shop');
-  const gachaExclusive = TRAPS.filter((t) => t.unlockSource === 'gacha');
-  const chosenPool = Math.random() < 0.55 && gachaExclusive.length > 0 ? gachaExclusive : pool;
-  const picked = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+  if (ticketType === 'lucky') {
+    if (profile.luckyGachaTickets < 1) throw new Error('행운 유닛 뽑기권이 부족합니다.');
+  } else {
+    if (profile.gachaTickets < 1) throw new Error('일반 유닛 뽑기권이 부족합니다.');
+  }
+
+  const rolledGrade = rollGachaGrade(ticketType);
+  const gradePool = TRAPS.filter((t) => t.grade === rolledGrade);
+  const pool = gradePool.length > 0 ? gradePool : TRAPS;
+  const picked = pool[Math.floor(Math.random() * pool.length)];
 
   const isDuplicate = profile.unlockedTrapIds.includes(picked.id);
-  const refundGold = isDuplicate ? 150 : 0;
+  const refundGold = isDuplicate ? GACHA_DUPLICATE_REFUND[picked.grade] : 0;
   const nextUnlocked = isDuplicate
     ? profile.unlockedTrapIds
     : [...profile.unlockedTrapIds, picked.id];
@@ -248,10 +279,15 @@ export function useGachaTicket(playerId: string): GachaResult {
       ? [...profile.deckTrapIds, picked.id]
       : profile.deckTrapIds;
 
+  const nextNormal = ticketType === 'normal' ? profile.gachaTickets - 1 : profile.gachaTickets;
+  const nextLucky =
+    ticketType === 'lucky' ? profile.luckyGachaTickets - 1 : profile.luckyGachaTickets;
+
   db.prepare(
-    'UPDATE players SET gacha_tickets = ?, lobby_gold = ?, unlocked_traps = ?, deck_traps = ? WHERE id = ?'
+    'UPDATE players SET gacha_tickets = ?, lucky_gacha_tickets = ?, lobby_gold = ?, unlocked_traps = ?, deck_traps = ? WHERE id = ?'
   ).run(
-    profile.gachaTickets - 1,
+    nextNormal,
+    nextLucky,
     profile.lobbyGold + refundGold,
     JSON.stringify(nextUnlocked),
     JSON.stringify(nextDeck),
@@ -261,9 +297,44 @@ export function useGachaTicket(playerId: string): GachaResult {
   return {
     profile: getPlayer(playerId)!,
     trapId: picked.id,
+    grade: picked.grade,
+    ticketType,
     isDuplicate,
     refundGold,
   };
+}
+
+export interface RedeemCodeResult {
+  profile: PlayerProfile;
+  message: string;
+}
+
+export function redeemPromoCode(playerId: string, rawCode: string): RedeemCodeResult {
+  const profile = getPlayer(playerId);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+
+  const code = rawCode.trim().toLowerCase();
+  if (!code) throw new Error('코드를 입력해주세요.');
+
+  if (code === 'hello') {
+    if (profile.redeemedCodes.includes('hello')) {
+      throw new Error('이미 사용한 코드입니다.');
+    }
+    const nextCodes = [...profile.redeemedCodes, 'hello'];
+    db.prepare(
+      'UPDATE players SET lucky_gacha_tickets = lucky_gacha_tickets + 5, redeemed_codes = ? WHERE id = ?'
+    ).run(JSON.stringify(nextCodes), playerId);
+    return {
+      profile: getPlayer(playerId)!,
+      message: '코드 적용 완료! 행운 유닛 뽑기권 5장이 지급되었습니다.',
+    };
+  }
+
+  throw new Error('유효하지 않은 코드입니다.');
+}
+
+export function deletePlayer(playerId: string): void {
+  db.prepare('DELETE FROM players WHERE id = ?').run(playerId);
 }
 
 export function activatePotion(playerId: string, kind: 'gold' | 'xp'): PlayerProfile {
@@ -307,12 +378,14 @@ export function applyGameRewards(
   let goldPotions = profile.potions.goldBoostCharges;
   let xpPotions = profile.potions.xpBoostCharges;
   let tickets = profile.gachaTickets;
+  let luckyTickets = profile.luckyGachaTickets;
   const relics = { ...profile.relics };
 
   for (const drop of drops) {
     if (drop.kind === 'gold_potion') goldPotions += drop.amount;
     else if (drop.kind === 'xp_potion') xpPotions += drop.amount;
     else if (drop.kind === 'gacha_ticket') tickets += drop.amount;
+    else if (drop.kind === 'lucky_gacha_ticket') luckyTickets += drop.amount;
     else if (drop.kind === 'relic' && drop.relicType) {
       relics[drop.relicType] = (relics[drop.relicType] || 0) + drop.amount;
     }
@@ -324,6 +397,7 @@ export function applyGameRewards(
       xp = ?,
       lobby_gold = lobby_gold + ?,
       gacha_tickets = ?,
+      lucky_gacha_tickets = ?,
       gold_potions = ?,
       xp_potions = ?,
       active_gold_boost = 0,
@@ -335,6 +409,7 @@ export function applyGameRewards(
     xp,
     finalGold,
     tickets,
+    luckyTickets,
     goldPotions,
     xpPotions,
     JSON.stringify(relics),

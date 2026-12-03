@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   GameSnapshot,
+  GRADE_META,
   MATERIALS,
-  STAGE_MAP,
+  TowerUpgradeStat,
   TRAP_MAP,
 } from '@s-defence/shared';
 import {
@@ -28,6 +29,7 @@ interface GameViewProps {
   onUpgradeTrap: (placedId: string) => void;
   onSellTrap: (placedId: string) => void;
   onExpandLimit: () => void;
+  onUpgradeTower: (stat: TowerUpgradeStat) => void;
   onSetSpeed: (speed: 1 | 2) => void;
   onExitToLobby: () => void;
 }
@@ -40,13 +42,16 @@ export const GameView: React.FC<GameViewProps> = ({
   onUpgradeTrap,
   onSellTrap,
   onExpandLimit,
+  onUpgradeTower,
   onSetSpeed,
   onExitToLobby,
 }) => {
   const [selectedTrapDefId, setSelectedTrapDefId] = useState<string | null>(null);
   const [selectedPlacedId, setSelectedPlacedId] = useState<string | null>(null);
+  const [towerSelected, setTowerSelected] = useState(false);
 
-  const stage = STAGE_MAP[snapshot.stageId] || STAGE_MAP['stage_1'];
+  const stage = snapshot.stage;
+  const towerCoord = stage.waypoints[stage.waypoints.length - 1];
   const me = snapshot.players.find((p) => p.playerId === myPlayerId);
   const partner = snapshot.players.find((p) => p.playerId !== myPlayerId);
 
@@ -58,16 +63,24 @@ export const GameView: React.FC<GameViewProps> = ({
   const selectedPlacedDef = selectedPlaced ? TRAP_MAP[selectedPlaced.trapId] : null;
 
   const handleTileClick = (gx: number, gy: number) => {
+    if (towerCoord && gx === towerCoord.x && gy === towerCoord.y) {
+      setTowerSelected(true);
+      setSelectedPlacedId(null);
+      setSelectedTrapDefId(null);
+      return;
+    }
     const existing = snapshot.traps.find((t) => t.gx === gx && t.gy === gy);
     if (existing) {
       setSelectedPlacedId(existing.id);
       setSelectedTrapDefId(null);
+      setTowerSelected(false);
       return;
     }
     if (selectedTrapDefId) {
       onPlaceTrap(selectedTrapDefId, gx, gy);
     } else {
       setSelectedPlacedId(null);
+      setTowerSelected(false);
     }
   };
 
@@ -133,7 +146,14 @@ export const GameView: React.FC<GameViewProps> = ({
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5 text-sky-400" />
             <div>
-              <div className="text-xs text-slate-400">{stage.name}</div>
+              <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                <span>{stage.name}</span>
+                {stage.isCustom && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    사용자 지정
+                  </span>
+                )}
+              </div>
               <div className="text-sm font-bold">
                 {snapshot.phase === 'prep' ? (
                   <span className="text-amber-400">
@@ -148,12 +168,27 @@ export const GameView: React.FC<GameViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1">
+          <button
+            onClick={() => {
+              setTowerSelected((v) => !v);
+              setSelectedPlacedId(null);
+              setSelectedTrapDefId(null);
+            }}
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1 transition ${
+              towerSelected
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-200 hover:border-sky-400/60'
+            }`}
+            title="클릭하여 타워 업그레이드 열기"
+          >
             <Heart className="h-4 w-4 text-rose-400" />
-            <span className="text-sm font-bold text-rose-200">
+            <span className="text-sm font-bold">
               타워 HP {snapshot.towerHp} / {snapshot.towerMaxHp}
             </span>
-          </div>
+            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+              강화
+            </span>
+          </button>
 
           {me && (
             <>
@@ -162,7 +197,10 @@ export const GameView: React.FC<GameViewProps> = ({
                 <span className="text-sm font-bold text-amber-200">{me.gold} G</span>
               </div>
               <div className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-semibold">
-                설치 수: <span className="text-sky-300">{me.trapCount}</span> / {me.trapLimit}
+                총 설치: <span className="text-sky-300">{me.trapCount}</span>
+                {me.extraLimitPurchased > 0 && (
+                  <span className="ml-1 text-fuchsia-300">(유닛별 +{me.extraLimitPurchased})</span>
+                )}
               </div>
             </>
           )}
@@ -171,7 +209,7 @@ export const GameView: React.FC<GameViewProps> = ({
             <div className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1 text-xs text-slate-300 lg:flex">
               <span className="h-2 w-2 rounded-full bg-rose-400" />
               <span>{partner.nickname}: {partner.gold}G</span>
-              <span className="text-slate-500">({partner.trapCount}/{partner.trapLimit})</span>
+              <span className="text-slate-500">(설치 {partner.trapCount})</span>
             </div>
           )}
         </div>
@@ -185,7 +223,7 @@ export const GameView: React.FC<GameViewProps> = ({
                 className="flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-bold text-white shadow-lg shadow-fuchsia-600/30 hover:bg-fuchsia-500"
               >
                 <PlusCircle className="h-4 w-4" />
-                설치 한도 +1 ({stage.wave50ExpandCost}G) [{me.extraLimitPurchased}/
+                유닛별 한도 +1 ({stage.wave50ExpandCost}G) [{me.extraLimitPurchased}/
                 {stage.wave50MaxExtraLimit}]
               </button>
             )}
@@ -220,6 +258,7 @@ export const GameView: React.FC<GameViewProps> = ({
             snapshot={snapshot}
             selectedTrapDefId={selectedTrapDefId}
             selectedPlacedId={selectedPlacedId}
+            towerSelected={towerSelected}
             myPlayerId={myPlayerId}
             onTileClick={handleTileClick}
           />
@@ -232,11 +271,108 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* Right Inspector Panel */}
         <aside className="flex w-72 shrink-0 flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5">
-          {selectedPlaced && selectedPlacedDef ? (
+          {towerSelected ? (
             <div className="flex flex-1 flex-col justify-between">
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-base font-bold text-white">{selectedPlacedDef.name}</h3>
+                  <h3 className="text-base font-bold text-sky-300">아군 수호 타워</h3>
+                  <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-xs font-bold text-sky-300">
+                    방어 거점
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  앞 경로의 적을 직접 공격하며, 골드로 공격력·공격속도·최대체력을 강화할 수 있습니다.
+                </p>
+
+                <div className="mt-4 space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">남은 체력</span>
+                    <span className="font-bold text-rose-300">
+                      {snapshot.towerHp} / {snapshot.towerMaxHp}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">타워 공격력</span>
+                    <span className="font-bold text-amber-300">
+                      {snapshot.towerStats.attack} (Lv.{snapshot.towerStats.attackLevel}/
+                      {snapshot.towerStats.maxLevel})
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">타워 공격 주기</span>
+                    <span className="font-bold text-sky-300">
+                      {snapshot.towerStats.cooldown}s (Lv.{snapshot.towerStats.speedLevel}/
+                      {snapshot.towerStats.maxLevel})
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">공격 사거리</span>
+                    <span className="font-bold">{snapshot.towerStats.range} 타일</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  onClick={() => onUpgradeTower('attack')}
+                  disabled={
+                    !me ||
+                    snapshot.towerStats.upgradeCosts.attack === null ||
+                    me.gold < snapshot.towerStats.upgradeCosts.attack
+                  }
+                  className="flex w-full items-center justify-between rounded-xl bg-amber-500 px-3 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <span>공격력 +10 (Lv.{snapshot.towerStats.attackLevel})</span>
+                  <span>
+                    {snapshot.towerStats.upgradeCosts.attack !== null
+                      ? `${snapshot.towerStats.upgradeCosts.attack}G`
+                      : 'MAX'}
+                  </span>
+                </button>
+                <button
+                  onClick={() => onUpgradeTower('speed')}
+                  disabled={
+                    !me ||
+                    snapshot.towerStats.upgradeCosts.speed === null ||
+                    me.gold < snapshot.towerStats.upgradeCosts.speed
+                  }
+                  className="flex w-full items-center justify-between rounded-xl bg-sky-500 px-3 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <span>공격속도 +14% (Lv.{snapshot.towerStats.speedLevel})</span>
+                  <span>
+                    {snapshot.towerStats.upgradeCosts.speed !== null
+                      ? `${snapshot.towerStats.upgradeCosts.speed}G`
+                      : 'MAX'}
+                  </span>
+                </button>
+                <button
+                  onClick={() => onUpgradeTower('hp')}
+                  disabled={
+                    !me ||
+                    snapshot.towerStats.upgradeCosts.hp === null ||
+                    me.gold < snapshot.towerStats.upgradeCosts.hp
+                  }
+                  className="flex w-full items-center justify-between rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <span>최대체력 +60 & 회복 (Lv.{snapshot.towerStats.hpLevel})</span>
+                  <span>
+                    {snapshot.towerStats.upgradeCosts.hp !== null
+                      ? `${snapshot.towerStats.upgradeCosts.hp}G`
+                      : 'MAX'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : selectedPlaced && selectedPlacedDef ? (
+            <div className="flex flex-1 flex-col justify-between">
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3
+                    className="text-base font-extrabold tracking-tight"
+                    style={{ color: GRADE_META[selectedPlacedDef.grade].color }}
+                  >
+                    {selectedPlacedDef.name}
+                  </h3>
                   <span
                     className="rounded-md px-2 py-0.5 text-xs font-bold text-slate-950"
                     style={{
@@ -335,9 +471,14 @@ export const GameView: React.FC<GameViewProps> = ({
                     <button
                       onClick={() => onUpgradeTrap(selectedPlaced.id)}
                       disabled={!me || me.gold < selectedPlaced.upgradeCost}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                      className={`flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold text-slate-950 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                        selectedPlaced.materialTier === 3
+                          ? 'bg-gradient-to-r from-sky-300 via-white to-amber-300 shadow-lg shadow-sky-400/25 hover:brightness-110'
+                          : 'bg-amber-500 hover:bg-amber-400'
+                      }`}
                     >
                       <ArrowUpCircle className="h-4 w-4" />
+                      {selectedPlaced.materialTier === 3 ? '★ 대폭 강화! ' : ''}
                       {MATERIALS[(selectedPlaced.materialTier + 1) as 2 | 3 | 4 | 5 | 6 | 7].name}
                       로 업그레이드 ({selectedPlaced.upgradeCost}G)
                     </button>
@@ -370,7 +511,7 @@ export const GameView: React.FC<GameViewProps> = ({
                 <ul className="space-y-2 leading-relaxed">
                   <li>• 아래 덱에서 함정을 선택한 뒤 맵 타일을 클릭해 설치하세요.</li>
                   <li>
-                    • <span className="text-sky-300">원거리·경제·지원</span>은 경로 밖,{' '}
+                    • <span className="text-sky-300">원거리·베기·경제·지원</span>은 경로 밖,{' '}
                     <span className="text-rose-300">근거리</span>는 경로 위에만 설치됩니다.
                   </li>
                   <li>• 설치된 함정을 클릭하면 스탯 확인 및 7단계 재질 업그레이드가 가능합니다.</li>
@@ -412,25 +553,43 @@ export const GameView: React.FC<GameViewProps> = ({
             const def = TRAP_MAP[id];
             if (!def) return null;
             const active = selectedTrapDefId === id;
-            const affordable = me.gold >= def.cost;
+            const placedCount = me.placedCountByTrap[id] || 0;
+            const maxPlace = def.maxPlaceCount + me.extraLimitPurchased;
+            const atLimit = placedCount >= maxPlace;
+            const affordable = me.gold >= def.cost && !atLimit;
             return (
               <button
                 key={id}
                 onClick={() => {
                   setSelectedTrapDefId(active ? null : id);
                   setSelectedPlacedId(null);
+                  setTowerSelected(false);
                 }}
-                className={`flex min-w-[140px] shrink-0 flex-col gap-1 rounded-xl border p-2 text-left transition ${
+                className={`flex min-w-[152px] shrink-0 flex-col gap-1 rounded-xl border p-2 text-left transition ${
                   active
                     ? 'border-amber-400 bg-amber-500/15 shadow-lg shadow-amber-500/10'
                     : 'border-slate-700 bg-slate-800/80 hover:border-slate-500'
                 } ${!affordable ? 'opacity-60' : ''}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white">{def.name}</span>
+                  <span
+                    className="text-xs font-extrabold tracking-tight"
+                    style={{ color: GRADE_META[def.grade].color }}
+                  >
+                    {def.name}
+                  </span>
                   <span className="text-xs font-bold text-amber-300">{def.cost}G</span>
                 </div>
-                <TrapBadges trap={def} />
+                <div className="flex items-center justify-between gap-1">
+                  <TrapBadges trap={def} />
+                  <span
+                    className={`text-[10px] font-bold ${
+                      atLimit ? 'text-rose-400' : 'text-slate-300'
+                    }`}
+                  >
+                    {placedCount}/{maxPlace}
+                  </span>
+                </div>
               </button>
             );
           })}

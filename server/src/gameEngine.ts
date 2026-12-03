@@ -17,7 +17,10 @@ import {
   STAGE_MAP,
   StageDefinition,
   SupportBuffSpec,
+  TowerStatsSnapshot,
+  TowerUpgradeStat,
   TRAP_MAP,
+  validateCustomStage,
 } from '@s-defence/shared';
 
 interface InternalTrap {
@@ -49,6 +52,9 @@ interface InternalEnemy {
   speed: number;
   rewardGold: number;
   towerDamage: number;
+  attackCooldown: number;
+  attackTimer: number;
+  isAttackingTower: boolean;
   isBoss: boolean;
   bossTier?: 'mid' | 'major' | 'final';
   poisonRemaining: number;
@@ -56,6 +62,7 @@ interface InternalEnemy {
   frostRemaining: number;
   burnRemaining: number;
   burnDps: number;
+  meleeSlowRemaining: number;
   dotTickTimer: number;
 }
 
@@ -64,6 +71,7 @@ interface InternalProjectile {
   ownerId: string;
   trapId: string;
   sourceTrapInternalId: string;
+  sourceKind: 'trap' | 'tower';
   fromX: number;
   fromY: number;
   toX: number;
@@ -78,13 +86,15 @@ interface InternalProjectile {
 
 interface InternalEffect {
   id: string;
-  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn';
+  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn' | 'tower_hit' | 'slash_arc';
   x: number;
   y: number;
   radius: number;
   element: DamageElement;
   ttl: number;
   text?: string;
+  angle?: number;
+  arcSpan?: number;
 }
 
 interface SpawnQueueItem {
@@ -103,9 +113,15 @@ export class GameEngine {
   public phase: 'prep' | 'combat' = 'prep';
   public prepRemaining: number;
   public wave = 0;
-  public readonly maxWaves = 50;
+  public readonly maxWaves: number;
   public wave50ExpandUnlocked = false;
   public towerHp: number;
+  public towerMaxHp: number;
+  public towerAttackLevel = 0;
+  public towerSpeedLevel = 0;
+  public towerHpLevel = 0;
+  private readonly towerMaxUpgradeLevel = 10;
+  private towerCooldownTimer = 0;
   public gameSpeed: 1 | 2 = 1;
 
   public players: GamePlayerState[] = [];
@@ -131,13 +147,18 @@ export class GameEngine {
     roomCode: string,
     stageId: string,
     mode: 'solo' | 'coop',
-    onFinish?: (snapshot: GameSnapshot) => void
+    onFinish?: (snapshot: GameSnapshot) => void,
+    customStage?: StageDefinition
   ) {
     this.roomCode = roomCode;
-    this.stage = STAGE_MAP[stageId] || STAGE_MAP['stage_1'];
+    this.stage = customStage
+      ? validateCustomStage(customStage)
+      : STAGE_MAP[stageId] || STAGE_MAP['stage_1'];
+    this.maxWaves = this.stage.maxWaves ?? 50;
     this.mode = mode;
     this.pathSet = buildPathTileSet(this.stage.waypoints);
     this.prepRemaining = this.stage.prepSeconds;
+    this.towerMaxHp = this.stage.towerMaxHp;
     this.towerHp = this.stage.towerMaxHp;
     this.onFinish = onFinish;
   }
@@ -161,6 +182,7 @@ export class GameEngine {
       gold: this.stage.startGold + bonusGold,
       trapCount: 0,
       trapLimit: this.stage.baseTrapLimit,
+      placedCountByTrap: {},
       extraLimitPurchased: 0,
       deckTrapIds: [...profile.deckTrapIds],
       ready: true,
@@ -205,13 +227,15 @@ export class GameEngine {
       throw new Error('근거리 함정은 적 이동 경로 위에만 설치할 수 있습니다.');
     }
     if (def.placement === 'ground' && isPath) {
-      throw new Error('원거리·경제·지원 함정은 경로 밖 타일에만 설치할 수 있습니다.');
+      throw new Error('원거리·베기·경제·지원 함정은 경로 밖 타일에만 설치할 수 있습니다.');
     }
     if (this.traps.some((t) => t.gx === gx && t.gy === gy)) {
       throw new Error('이미 다른 함정이 설치된 위치입니다.');
     }
-    if (player.trapCount >= player.trapLimit) {
-      throw new Error(`설치 한도(${player.trapLimit}개)에 도달했습니다.`);
+    const currentForTrap = player.placedCountByTrap[trapId] || 0;
+    const maxForTrap = def.maxPlaceCount + player.extraLimitPurchased;
+    if (currentForTrap >= maxForTrap) {
+      throw new Error(`${def.name}의 최대 설치 한도(${maxForTrap}개)에 도달했습니다.`);
     }
     if (player.gold < def.cost) {
       throw new Error('골드가 부족합니다.');
@@ -219,6 +243,7 @@ export class GameEngine {
 
     player.gold -= def.cost;
     player.trapCount += 1;
+    player.placedCountByTrap[trapId] = currentForTrap + 1;
     this.traps.push({
       id: this.nextId('trap'),
       trapId,
@@ -264,6 +289,10 @@ export class GameEngine {
     const refund = Math.round(trap.investedGold * 0.7);
     player.gold += refund;
     player.trapCount = Math.max(0, player.trapCount - 1);
+    player.placedCountByTrap[trap.trapId] = Math.max(
+      0,
+      (player.placedCountByTrap[trap.trapId] || 1) - 1
+    );
     this.traps.splice(idx, 1);
   }
 
@@ -283,6 +312,46 @@ export class GameEngine {
     player.gold -= this.stage.wave50ExpandCost;
     player.extraLimitPurchased += 1;
     player.trapLimit += 1;
+  }
+
+  public getTowerStats(): TowerStatsSnapshot {
+    const maxLevel = this.towerMaxUpgradeLevel;
+    return {
+      attackLevel: this.towerAttackLevel,
+      speedLevel: this.towerSpeedLevel,
+      hpLevel: this.towerHpLevel,
+      maxLevel,
+      attack: 16 + this.towerAttackLevel * 10,
+      cooldown: Number((1.15 / (1 + this.towerSpeedLevel * 0.14)).toFixed(2)),
+      range: 3.4,
+      upgradeCosts: {
+        attack: this.towerAttackLevel >= maxLevel ? null : 80 + this.towerAttackLevel * 60,
+        speed: this.towerSpeedLevel >= maxLevel ? null : 80 + this.towerSpeedLevel * 60,
+        hp: this.towerHpLevel >= maxLevel ? null : 90 + this.towerHpLevel * 70,
+      },
+    };
+  }
+
+  public upgradeTower(playerId: string, stat: TowerUpgradeStat): void {
+    if (this.status !== 'playing') throw new Error('게임 진행 중이 아닙니다.');
+    const player = this.players.find((p) => p.playerId === playerId);
+    if (!player) throw new Error('플레이어를 찾을 수 없습니다.');
+
+    const stats = this.getTowerStats();
+    const cost = stats.upgradeCosts[stat];
+    if (cost === null) throw new Error('이미 타워 최대 업그레이드 단계입니다.');
+    if (player.gold < cost) throw new Error('골드가 부족합니다.');
+
+    player.gold -= cost;
+    if (stat === 'attack') {
+      this.towerAttackLevel += 1;
+    } else if (stat === 'speed') {
+      this.towerSpeedLevel += 1;
+    } else if (stat === 'hp') {
+      this.towerHpLevel += 1;
+      this.towerMaxHp += 60;
+      this.towerHp = Math.min(this.towerMaxHp, this.towerHp + 60);
+    }
   }
 
   private computeAppliedBuffs(trap: InternalTrap): SupportBuffSpec {
@@ -334,7 +403,7 @@ export class GameEngine {
     let relicDmgMult = 1;
     if (def.category === 'ranged') {
       relicDmgMult += ((relics.ranged_dmg_pct || 0) * RELICS.ranged_dmg_pct.bonusPerStack) / 100;
-    } else if (def.category === 'melee') {
+    } else if (def.category === 'melee' || def.category === 'slash') {
       relicDmgMult += ((relics.melee_dmg_pct || 0) * RELICS.melee_dmg_pct.bonusPerStack) / 100;
     }
 
@@ -452,6 +521,9 @@ export class GameEngine {
     // Traps tick (economy + combat)
     this.stepTraps(dt);
 
+    // Ally tower self-defense tick
+    this.stepTower(dt);
+
     // Projectiles tick
     this.stepProjectiles(dt);
 
@@ -482,6 +554,9 @@ export class GameEngine {
       speed: def.speed,
       rewardGold: def.rewardGold,
       towerDamage: def.towerDamage,
+      attackCooldown: def.attackCooldown,
+      attackTimer: 0.35,
+      isAttackingTower: false,
       isBoss: def.isBoss,
       bossTier: def.bossTier,
       poisonRemaining: 0,
@@ -489,6 +564,7 @@ export class GameEngine {
       frostRemaining: 0,
       burnRemaining: 0,
       burnDps: 0,
+      meleeSlowRemaining: 0,
       dotTickTimer: 0.5,
     });
     if (def.isBoss) {
@@ -547,6 +623,7 @@ export class GameEngine {
             ownerId: trap.ownerId,
             trapId: trap.trapId,
             sourceTrapInternalId: trap.id,
+            sourceKind: 'trap',
             fromX: trap.gx,
             fromY: trap.gy,
             toX: target.x,
@@ -580,10 +657,95 @@ export class GameEngine {
               element: def.element,
               ttl: 0.35,
             });
+          } else {
+            for (const e of targets) {
+              this.effects.push({
+                id: this.nextId('fx'),
+                kind: 'hit',
+                x: e.x,
+                y: e.y,
+                radius: 0.4,
+                element: def.element,
+                ttl: 0.25,
+              });
+            }
           }
+        }
+      } else if (def.category === 'slash') {
+        const primary = this.findTargetInRange(trap.gx, trap.gy, stats.effectiveRange);
+        if (primary) {
+          trap.cooldownTimer = stats.effectiveCooldown;
+          trap.lastFireAt = this.elapsedTime;
+          const aimAngle = Math.atan2(primary.y - trap.gy, primary.x - trap.gx);
+          const arcSpan = def.slashArcRad ?? 1.9;
+          const halfArc = arcSpan / 2;
+          const targets = this.enemies.filter((e) => {
+            const dx = e.x - trap.gx;
+            const dy = e.y - trap.gy;
+            const dist = Math.hypot(dx, dy);
+            if (dist > stats.effectiveRange) return false;
+            if (dist <= 0.45) return true;
+            const diff = Math.atan2(
+              Math.sin(Math.atan2(dy, dx) - aimAngle),
+              Math.cos(Math.atan2(dy, dx) - aimAngle)
+            );
+            return Math.abs(diff) <= halfArc;
+          });
+          for (const e of targets) {
+            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap);
+            this.effects.push({
+              id: this.nextId('fx'),
+              kind: 'hit',
+              x: e.x,
+              y: e.y,
+              radius: 0.38,
+              element: def.element,
+              ttl: 0.24,
+            });
+          }
+          this.effects.push({
+            id: this.nextId('fx'),
+            kind: 'slash_arc',
+            x: trap.gx,
+            y: trap.gy,
+            radius: stats.effectiveRange,
+            element: def.element,
+            ttl: 0.32,
+            angle: aimAngle,
+            arcSpan,
+          });
         }
       }
     }
+  }
+
+  private stepTower(dt: number): void {
+    this.towerCooldownTimer = Math.max(0, this.towerCooldownTimer - dt);
+    if (this.towerCooldownTimer > 0) return;
+
+    const tower = this.stage.waypoints[this.stage.waypoints.length - 1];
+    const stats = this.getTowerStats();
+    const target = this.findTargetInRange(tower.x, tower.y, stats.range);
+    if (!target) return;
+
+    this.towerCooldownTimer = stats.cooldown;
+    this.projectiles.push({
+      id: this.nextId('proj'),
+      ownerId: '__tower__',
+      trapId: '__tower__',
+      sourceTrapInternalId: '__tower__',
+      sourceKind: 'tower',
+      fromX: tower.x,
+      fromY: tower.y,
+      toX: target.x,
+      toY: target.y,
+      targetEnemyId: target.id,
+      damage: stats.attack,
+      element: 'physical',
+      isAoe: false,
+      aoeRadius: 0,
+      progress: 0,
+    });
   }
 
   private findTargetInRange(gx: number, gy: number, range: number): InternalEnemy | null {
@@ -663,15 +825,19 @@ export class GameEngine {
     enemy.hp -= damage;
     if (sourceTrap) {
       sourceTrap.totalDamage += damage;
+      const sourceDef = TRAP_MAP[sourceTrap.trapId];
+      if (sourceDef?.category === 'melee') {
+        enemy.meleeSlowRemaining = Math.max(enemy.meleeSlowRemaining, 1.6);
+      }
     }
 
     if (element === 'poison') {
       enemy.poisonRemaining = 4.0;
       enemy.poisonDps = Math.max(enemy.poisonDps, Math.round(damage * 0.45));
     } else if (element === 'frost') {
-      enemy.frostRemaining = 2.8;
+      enemy.frostRemaining = 3.0;
     } else if (element === 'fire') {
-      enemy.burnRemaining = 2.5;
+      enemy.burnRemaining = 3.0;
       enemy.burnDps = Math.max(enemy.burnDps, Math.round(damage * 0.55));
     }
 
@@ -682,8 +848,10 @@ export class GameEngine {
 
   private handleEnemyKilled(enemy: InternalEnemy): void {
     // Award kill gold to all players in coop so there is no kill-steal friction
+    const waveBonus = 1 + Math.floor(this.wave / 10) * 0.15;
+    const baseReward = Math.round(enemy.rewardGold * waveBonus);
     const reward =
-      this.players.length >= 2 ? Math.max(2, Math.round(enemy.rewardGold * 0.75)) : enemy.rewardGold;
+      this.players.length >= 2 ? Math.max(2, Math.round(baseReward * 0.75)) : baseReward;
     for (const p of this.players) {
       p.gold += reward;
     }
@@ -695,7 +863,23 @@ export class GameEngine {
     }
   }
 
+  private getEnemyMoveSpeedMult(e: InternalEnemy): number {
+    let mult = 1.0;
+    if (e.frostRemaining > 0) mult *= 0.45;
+    if (e.poisonRemaining > 0) mult *= 0.82;
+    if (e.meleeSlowRemaining > 0) mult *= 0.75;
+    return Math.max(0.25, mult);
+  }
+
+  private getEnemyAttackSpeedMult(e: InternalEnemy): number {
+    let mult = 1.0;
+    if (e.frostRemaining > 0) mult *= 0.45;
+    if (e.burnRemaining > 0) mult *= 0.78;
+    return Math.max(0.3, mult);
+  }
+
   private stepEnemies(dt: number): void {
+    const towerPos = this.stage.waypoints[this.stage.waypoints.length - 1];
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.hp <= 0) {
@@ -707,6 +891,7 @@ export class GameEngine {
       if (e.frostRemaining > 0) e.frostRemaining = Math.max(0, e.frostRemaining - dt);
       if (e.poisonRemaining > 0) e.poisonRemaining = Math.max(0, e.poisonRemaining - dt);
       if (e.burnRemaining > 0) e.burnRemaining = Math.max(0, e.burnRemaining - dt);
+      if (e.meleeSlowRemaining > 0) e.meleeSlowRemaining = Math.max(0, e.meleeSlowRemaining - dt);
 
       e.dotTickTimer -= dt;
       if (e.dotTickTimer <= 0) {
@@ -724,18 +909,58 @@ export class GameEngine {
         }
       }
 
+      // Continuous attack at the tower front
+      if (e.isAttackingTower) {
+        const atkMult = this.getEnemyAttackSpeedMult(e);
+        e.attackTimer -= dt * atkMult;
+        if (e.attackTimer <= 0) {
+          e.attackTimer += e.attackCooldown;
+          this.towerHp = Math.max(0, this.towerHp - e.towerDamage);
+          this.effects.push({
+            id: this.nextId('fx'),
+            kind: 'tower_hit',
+            x: towerPos.x,
+            y: towerPos.y,
+            radius: 0.75,
+            element: 'fire',
+            ttl: 0.35,
+            text: `-${e.towerDamage}`,
+          });
+        }
+        continue;
+      }
+
       // Movement along waypoints
-      const speedMult = e.frostRemaining > 0 ? 0.58 : 1.0;
+      const speedMult = this.getEnemyMoveSpeedMult(e);
       let moveDist = e.speed * speedMult * dt;
       while (moveDist > 0 && e.waypointIndex < this.stage.waypoints.length) {
         const target = this.stage.waypoints[e.waypointIndex];
         const dx = target.x - e.x;
         const dy = target.y - e.y;
         const dist = Math.hypot(dx, dy);
-        if (dist <= moveDist) {
+        const isLastSegment = e.waypointIndex === this.stage.waypoints.length - 1;
+        const stopDistance = isLastSegment ? 0.52 : 0;
+
+        if (isLastSegment && dist <= stopDistance) {
+          e.isAttackingTower = true;
+          e.attackTimer = Math.min(e.attackTimer, 0.35);
+          moveDist = 0;
+          break;
+        }
+
+        const effectiveDist = dist - stopDistance;
+        if (effectiveDist <= moveDist) {
+          if (isLastSegment && dist > 0) {
+            e.x = target.x - (dx / dist) * stopDistance;
+            e.y = target.y - (dy / dist) * stopDistance;
+            e.isAttackingTower = true;
+            e.attackTimer = Math.min(e.attackTimer, 0.35);
+            moveDist = 0;
+            break;
+          }
           e.x = target.x;
           e.y = target.y;
-          moveDist -= dist;
+          moveDist -= Math.max(0, effectiveDist);
           e.waypointIndex += 1;
         } else {
           e.x += (dx / dist) * moveDist;
@@ -745,8 +970,8 @@ export class GameEngine {
       }
 
       if (e.waypointIndex >= this.stage.waypoints.length) {
-        this.towerHp = Math.max(0, this.towerHp - e.towerDamage);
-        this.enemies.splice(i, 1);
+        e.isAttackingTower = true;
+        e.attackTimer = Math.min(e.attackTimer, 0.35);
       }
     }
   }
@@ -791,6 +1016,7 @@ export class GameEngine {
     return {
       roomCode: this.roomCode,
       stageId: this.stage.id,
+      stage: this.stage,
       mode: this.mode,
       status: this.status,
       phase: this.phase,
@@ -799,8 +1025,12 @@ export class GameEngine {
       maxWaves: this.maxWaves,
       wave50ExpandUnlocked: this.wave50ExpandUnlocked,
       towerHp: Math.round(this.towerHp),
-      towerMaxHp: this.towerHp > 0 ? this.stage.towerMaxHp : this.stage.towerMaxHp,
-      players: this.players.map((p) => ({ ...p })),
+      towerMaxHp: this.towerMaxHp,
+      towerStats: this.getTowerStats(),
+      players: this.players.map((p) => ({
+        ...p,
+        placedCountByTrap: { ...p.placedCountByTrap },
+      })),
       traps: trapsSnapshot,
       enemies: this.enemies.map((e) => ({
         id: e.id,
@@ -816,6 +1046,8 @@ export class GameEngine {
         poisonRemaining: Number(e.poisonRemaining.toFixed(1)),
         frostRemaining: Number(e.frostRemaining.toFixed(1)),
         burnRemaining: Number(e.burnRemaining.toFixed(1)),
+        meleeSlowRemaining: Number(e.meleeSlowRemaining.toFixed(1)),
+        isAttackingTower: e.isAttackingTower,
       })),
       projectiles: this.projectiles.map((p) => ({
         id: p.id,
@@ -827,6 +1059,7 @@ export class GameEngine {
         isAoe: p.isAoe,
         aoeRadius: p.aoeRadius,
         progress: p.progress,
+        sourceKind: p.sourceKind,
       })),
       effects: this.effects.map((fx) => ({ ...fx })),
       bossDropsEarned: [...this.bossDropsEarned],

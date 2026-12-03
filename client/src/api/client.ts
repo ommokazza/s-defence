@@ -1,4 +1,4 @@
-import { PlayerProfile, TRAP_MAP } from '@s-defence/shared';
+import { GachaTicketType, PlayerProfile, TRAP_MAP, UnitGrade } from '@s-defence/shared';
 
 const STORAGE_PLAYER_ID = 's_defence_player_id';
 
@@ -56,12 +56,26 @@ export function claimLevelReward(playerId: string, level: number): Promise<Playe
 export interface GachaResponse {
   profile: PlayerProfile;
   trapId: string;
+  grade: UnitGrade;
+  ticketType: GachaTicketType;
   isDuplicate: boolean;
   refundGold: number;
 }
 
-export function rollGacha(playerId: string): Promise<GachaResponse> {
-  return postJson<GachaResponse>('/api/gacha/roll', { playerId });
+export function rollGacha(
+  playerId: string,
+  ticketType: GachaTicketType = 'normal'
+): Promise<GachaResponse> {
+  return postJson<GachaResponse>('/api/gacha/roll', { playerId, ticketType });
+}
+
+export interface RedeemCodeResponse {
+  profile: PlayerProfile;
+  message: string;
+}
+
+export function redeemPromoCode(playerId: string, code: string): Promise<RedeemCodeResponse> {
+  return postJson<RedeemCodeResponse>('/api/profile/redeem-code', { playerId, code });
 }
 
 export function activatePotion(playerId: string, kind: 'gold' | 'xp'): Promise<PlayerProfile> {

@@ -1,4 +1,34 @@
-import { MaterialInfo, MaterialTier, TrapDefinition } from './types.js';
+import { MaterialInfo, MaterialTier, TrapDefinition, UnitGrade } from './types.js';
+
+export const GRADE_META: Record<
+  UnitGrade,
+  { label: string; color: string; bgClass: string; defaultMaxPlace: number }
+> = {
+  common: {
+    label: '일반',
+    color: '#CBD5E1',
+    bgClass: 'bg-slate-600/30 text-slate-200 border-slate-400/40',
+    defaultMaxPlace: 8,
+  },
+  rare: {
+    label: '희귀',
+    color: '#38BDF8',
+    bgClass: 'bg-sky-500/20 text-sky-300 border-sky-400/50',
+    defaultMaxPlace: 6,
+  },
+  epic: {
+    label: '영웅',
+    color: '#C084FC',
+    bgClass: 'bg-purple-500/20 text-purple-300 border-purple-400/50',
+    defaultMaxPlace: 4,
+  },
+  legendary: {
+    label: '전설',
+    color: '#FACC15',
+    bgClass: 'bg-amber-500/20 text-amber-300 border-amber-400/60',
+    defaultMaxPlace: 2,
+  },
+};
 
 export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
   1: {
@@ -16,7 +46,7 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'stone',
     color: '#6B7280',
     accentColor: '#9CA3AF',
-    statMultiplier: 1.45,
+    statMultiplier: 1.4,
     upgradeCostMultiplier: 1.25,
   },
   3: {
@@ -25,8 +55,8 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'iron',
     color: '#475569',
     accentColor: '#CBD5E1',
-    statMultiplier: 2.05,
-    upgradeCostMultiplier: 2.0,
+    statMultiplier: 1.9,
+    upgradeCostMultiplier: 2.2,
   },
   4: {
     tier: 4,
@@ -34,8 +64,8 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'silver',
     color: '#94A3B8',
     accentColor: '#F8FAFC',
-    statMultiplier: 2.85,
-    upgradeCostMultiplier: 3.1,
+    statMultiplier: 3.6,
+    upgradeCostMultiplier: 3.2,
   },
   5: {
     tier: 5,
@@ -43,8 +73,8 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'gold',
     color: '#D97706',
     accentColor: '#FDE047',
-    statMultiplier: 4.0,
-    upgradeCostMultiplier: 4.6,
+    statMultiplier: 5.2,
+    upgradeCostMultiplier: 4.8,
   },
   6: {
     tier: 6,
@@ -52,8 +82,8 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'diamond',
     color: '#0284C7',
     accentColor: '#67E8F9',
-    statMultiplier: 5.7,
-    upgradeCostMultiplier: 6.8,
+    statMultiplier: 7.6,
+    upgradeCostMultiplier: 7.0,
   },
   7: {
     tier: 7,
@@ -61,7 +91,7 @@ export const MATERIALS: Record<MaterialTier, MaterialInfo> = {
     key: 'rainbow',
     color: '#EC4899',
     accentColor: '#A855F7',
-    statMultiplier: 8.2,
+    statMultiplier: 11.5,
     upgradeCostMultiplier: 0,
   },
 };
@@ -71,6 +101,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'auto_crossbow',
     name: '자동 석궁',
+    grade: 'common',
+    maxPlaceCount: 8,
     category: 'ranged',
     placement: 'ground',
     element: 'physical',
@@ -86,6 +118,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'flame_brazier',
     name: '화염 화로',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'ranged',
     placement: 'ground',
     element: 'fire',
@@ -103,6 +137,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'frost_spire',
     name: '서리 수정탑',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'ranged',
     placement: 'ground',
     element: 'frost',
@@ -120,6 +156,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'poison_sprayer',
     name: '맹독 분사탑',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'ranged',
     placement: 'ground',
     element: 'poison',
@@ -136,6 +174,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'soul_cannon',
     name: '영혼 대포',
+    grade: 'epic',
+    maxPlaceCount: 4,
     category: 'ranged',
     placement: 'ground',
     element: 'physical',
@@ -153,6 +193,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'hell_obelisk',
     name: '지옥불 오벨리스크',
+    grade: 'legendary',
+    maxPlaceCount: 2,
     category: 'ranged',
     placement: 'ground',
     element: 'fire',
@@ -171,6 +213,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'spike_trap',
     name: '가시 덫',
+    grade: 'common',
+    maxPlaceCount: 8,
     category: 'melee',
     placement: 'path',
     element: 'physical',
@@ -187,6 +231,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'sawblade_trap',
     name: '회전 톱날',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'melee',
     placement: 'path',
     element: 'physical',
@@ -204,6 +250,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'frost_bear_trap',
     name: '서리 곰덫',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'melee',
     placement: 'path',
     element: 'frost',
@@ -220,6 +268,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'poison_swamp',
     name: '독안개 늪',
+    grade: 'epic',
+    maxPlaceCount: 4,
     category: 'melee',
     placement: 'path',
     element: 'poison',
@@ -237,6 +287,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'lava_plate',
     name: '용암 발판',
+    grade: 'legendary',
+    maxPlaceCount: 2,
     category: 'melee',
     placement: 'path',
     element: 'fire',
@@ -251,10 +303,88 @@ export const TRAPS: TrapDefinition[] = [
     shape: 'lava_plate',
   },
 
+  // === 베기형 (경로 밖에서 검으로 쓸어 베기) ===
+  {
+    id: 'iron_swordsman',
+    name: '강철 검기 장치',
+    grade: 'common',
+    maxPlaceCount: 8,
+    category: 'slash',
+    placement: 'ground',
+    element: 'physical',
+    isAoe: true,
+    slashArcRad: 1.9,
+    cost: 75,
+    baseDamage: 24,
+    baseCooldown: 1.0,
+    baseRange: 2.0,
+    unlockSource: 'starter',
+    description: '경로 밖에서 강철 검을 크게 휘둘러 부채꼴 범위의 적들을 한꺼번에 벱니다.',
+    shape: 'iron_blade',
+  },
+  {
+    id: 'frost_blade',
+    name: '빙결 대검',
+    grade: 'rare',
+    maxPlaceCount: 6,
+    category: 'slash',
+    placement: 'ground',
+    element: 'frost',
+    isAoe: true,
+    slashArcRad: 2.1,
+    cost: 125,
+    baseDamage: 28,
+    baseCooldown: 1.25,
+    baseRange: 2.1,
+    unlockSource: 'shop',
+    shopPrice: 230,
+    description: '서리 기운을 담은 대검을 휘둘러 전방 적들의 이동·공격 속도를 크게 늦춥니다.',
+    shape: 'frost_greatsword',
+  },
+  {
+    id: 'flame_katana',
+    name: '화염 발도기',
+    grade: 'epic',
+    maxPlaceCount: 4,
+    category: 'slash',
+    placement: 'ground',
+    element: 'fire',
+    isAoe: true,
+    slashArcRad: 2.2,
+    cost: 165,
+    baseDamage: 46,
+    baseCooldown: 1.1,
+    baseRange: 2.25,
+    unlockSource: 'level',
+    unlockLevel: 7,
+    description: '타오르는 검기로 경로 위 적들을 쓸어내며 강력한 지속 화상을 남깁니다.',
+    shape: 'flame_katana',
+  },
+  {
+    id: 'abyss_reaper',
+    name: '심연의 대낫',
+    grade: 'legendary',
+    maxPlaceCount: 2,
+    category: 'slash',
+    placement: 'ground',
+    element: 'poison',
+    isAoe: true,
+    slashArcRad: 2.5,
+    cost: 220,
+    baseDamage: 68,
+    baseCooldown: 1.2,
+    baseRange: 2.45,
+    unlockSource: 'gacha',
+    description: '뽑기 전용 전설 베기 유닛. 거대한 심연의 낫으로 넓은 범위를 맹독 검기로 휩씁니다.',
+    shape: 'abyss_scythe',
+  },
+
   // === 경제 유닛 (경로 밖) ===
   {
     id: 'scarecrow_farm',
     name: '허수아비 농장',
+    grade: 'common',
+    maxPlaceCount: 8,
     category: 'economy',
     placement: 'ground',
     element: 'physical',
@@ -272,6 +402,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'soul_ranch',
     name: '영혼 목장',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'economy',
     placement: 'ground',
     element: 'physical',
@@ -290,6 +422,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'golden_bank',
     name: '황금 은행',
+    grade: 'epic',
+    maxPlaceCount: 4,
     category: 'economy',
     placement: 'ground',
     element: 'physical',
@@ -310,6 +444,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'war_drum',
     name: '전쟁 북',
+    grade: 'common',
+    maxPlaceCount: 8,
     category: 'support',
     placement: 'ground',
     element: 'physical',
@@ -326,6 +462,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'forge_anvil',
     name: '대장간 모루',
+    grade: 'rare',
+    maxPlaceCount: 6,
     category: 'support',
     placement: 'ground',
     element: 'physical',
@@ -343,6 +481,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'abundance_altar',
     name: '풍요의 제단',
+    grade: 'epic',
+    maxPlaceCount: 4,
     category: 'support',
     placement: 'ground',
     element: 'physical',
@@ -360,6 +500,8 @@ export const TRAPS: TrapDefinition[] = [
   {
     id: 'watch_lighthouse',
     name: '감시 등대',
+    grade: 'legendary',
+    maxPlaceCount: 2,
     category: 'support',
     placement: 'ground',
     element: 'physical',

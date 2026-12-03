@@ -1,10 +1,12 @@
 import { Router } from 'express';
+import { GachaTicketType } from '@s-defence/shared';
 import {
   activatePotion,
   buyTrapFromShop,
   claimLevelReward,
   getOrCreatePlayer,
   getPlayerBySyncCode,
+  redeemPromoCode,
   updateDeck,
   updateNickname,
   useGachaTicket,
@@ -72,10 +74,22 @@ apiRouter.post('/rewards/claim', (req, res) => {
   }
 });
 
+apiRouter.post('/profile/redeem-code', (req, res) => {
+  try {
+    const { playerId, code } = req.body as { playerId: string; code: string };
+    res.json(redeemPromoCode(playerId, code));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
 apiRouter.post('/gacha/roll', (req, res) => {
   try {
-    const { playerId } = req.body as { playerId: string };
-    res.json(useGachaTicket(playerId));
+    const { playerId, ticketType } = req.body as {
+      playerId: string;
+      ticketType?: GachaTicketType;
+    };
+    res.json(useGachaTicket(playerId, ticketType === 'lucky' ? 'lucky' : 'normal'));
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

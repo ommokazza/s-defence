@@ -5,12 +5,14 @@ import {
   LEVEL_REWARDS,
   PlayerProfile,
   ServerWsMessage,
+  StageDefinition,
   STAGES,
 } from '@s-defence/shared';
 import {
   Coins,
   Gift,
   Layers,
+  MapPin,
   Play,
   Settings,
   ShieldAlert,
@@ -22,6 +24,7 @@ import {
 } from 'lucide-react';
 import { initProfile } from './api/client';
 import { LobbyModals, ModalTab } from './components/LobbyModals';
+import { CustomStageEditor } from './components/CustomStageEditor';
 import { GameView } from './components/GameView';
 import { sound } from './game/sound';
 
@@ -35,6 +38,7 @@ export function App() {
   const [stageId, setStageId] = useState<string>(STAGES[0].id);
   const [joinCode, setJoinCode] = useState('');
   const [modalTab, setModalTab] = useState<ModalTab>(null);
+  const [customEditorOpen, setCustomEditorOpen] = useState(false);
 
   // Active game WebSocket & Snapshot
   const wsRef = useRef<WebSocket | null>(null);
@@ -152,6 +156,10 @@ export function App() {
             sendWs({ type: 'expand_trap_limit', playerId: profile.id });
             sound.playUpgrade();
           }}
+          onUpgradeTower={(stat) => {
+            sendWs({ type: 'upgrade_tower', playerId: profile.id, stat });
+            sound.playUpgrade();
+          }}
           onSetSpeed={(speed) => sendWs({ type: 'set_speed', playerId: profile.id, speed })}
           onExitToLobby={handleExitToLobby}
         />
@@ -201,7 +209,11 @@ export function App() {
             </div>
             <div className="flex items-center gap-1.5 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/10 px-3.5 py-1.5 text-sm font-bold text-fuchsia-300">
               <Ticket className="h-4 w-4" />
-              뽑기권 {profile.gachaTickets}
+              일반 뽑기권 {profile.gachaTickets}
+            </div>
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-500/15 to-fuchsia-500/15 px-3.5 py-1.5 text-sm font-bold text-amber-200">
+              <Sparkles className="h-4 w-4 text-amber-300" />
+              행운 뽑기권 {profile.luckyGachaTickets}
             </div>
             {(profile.potions.activeGoldBoost || profile.potions.activeXpBoost) && (
               <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-300">
@@ -293,19 +305,37 @@ export function App() {
             >
               {STAGES.map((st) => (
                 <option key={st.id} value={st.id}>
-                  {st.name} — {st.subtitle}
+                  {'★'.repeat(st.difficulty || 1)}
+                  {'☆'.repeat(5 - (st.difficulty || 1))} {st.name} (시작 {st.startGold}G ·{' '}
+                  {st.cols}x{st.rows})
                 </option>
               ))}
             </select>
+            {(() => {
+              const cur = STAGES.find((s) => s.id === stageId);
+              return cur ? (
+                <p className="mt-1.5 text-xs text-slate-400">{cur.subtitle}</p>
+              ) : null;
+            })()}
           </div>
 
-          <button
-            onClick={handlePlay}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-3.5 text-base font-black text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 active:scale-[0.99]"
-          >
-            <Play className="h-5 w-5 fill-current" />
-            {mode === 'coop' && joinCode.trim() ? '방 코드로 참가하기' : '플레이'}
-          </button>
+          <div className="flex gap-2.5">
+            <button
+              onClick={handlePlay}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-3.5 text-base font-black text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 active:scale-[0.99]"
+            >
+              <Play className="h-5 w-5 fill-current" />
+              {mode === 'coop' && joinCode.trim() ? '방 코드로 참가하기' : '플레이'}
+            </button>
+            <button
+              onClick={() => setCustomEditorOpen(true)}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3.5 text-sm font-bold text-emerald-300 transition hover:bg-emerald-500/25"
+              title="길·타워·적 출현 위치·시작 자원을 직접 설정하여 플레이합니다"
+            >
+              <MapPin className="h-4 w-4" />
+              사용자 지정
+            </button>
+          </div>
         </div>
 
         {/* Bottom Menu Bar */}
@@ -358,6 +388,21 @@ export function App() {
         profile={profile}
         onClose={() => setModalTab(null)}
         onProfileUpdate={setProfile}
+      />
+
+      <CustomStageEditor
+        open={customEditorOpen}
+        onClose={() => setCustomEditorOpen(false)}
+        onPlayCustomStage={(customStage: StageDefinition) => {
+          setCustomEditorOpen(false);
+          connectAndSend({
+            type: 'create_room',
+            playerId: profile.id,
+            mode,
+            stageId: customStage.id,
+            customStage,
+          });
+        }}
       />
     </div>
   );

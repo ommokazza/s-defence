@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import {
+  GACHA_GRADE_ORDER,
+  GACHA_RATES,
+  GRADE_META,
   LEVEL_REWARDS,
   PlayerProfile,
   RELIC_LIST,
@@ -13,6 +16,7 @@ import {
   buyTrap,
   claimLevelReward,
   GachaResponse,
+  redeemPromoCode,
   rollGacha,
   syncProfileByCode,
   updateDeck,
@@ -37,9 +41,11 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
 }) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [gachaRes, setGachaRes] = useState<GachaResponse | null>(null);
   const [nickInput, setNickInput] = useState(profile.nickname);
   const [syncInput, setSyncInput] = useState('');
+  const [promoInput, setPromoInput] = useState('');
   const [muted, setMuted] = useState(sound.muted);
 
   if (!tab) return null;
@@ -47,6 +53,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
   const wrap = async (fn: () => Promise<void>) => {
     setBusy(true);
     setMsg(null);
+    setSuccessMsg(null);
     try {
       await fn();
     } catch (e) {
@@ -108,6 +115,11 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
         {msg && (
           <div className="border-b border-rose-500/30 bg-rose-500/10 px-5 py-2 text-xs font-medium text-rose-300">
             {msg}
+          </div>
+        )}
+        {successMsg && (
+          <div className="border-b border-emerald-500/30 bg-emerald-500/10 px-5 py-2 text-xs font-medium text-emerald-300">
+            {successMsg}
           </div>
         )}
 
@@ -239,39 +251,101 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
             <div className="space-y-6">
               {/* Gacha */}
               <div className="rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/5 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-bold text-fuchsia-300">함정 유닛 뽑기</h3>
                     <p className="text-xs text-slate-400">
-                      보유 뽑기권: <span className="font-bold text-white">{profile.gachaTickets}장</span> (지옥불 오벨리스크, 용암 발판, 감시 등대 등 희귀 함정 등장!)
+                      일반 뽑기권:{' '}
+                      <span className="font-bold text-white">{profile.gachaTickets}장</span> · 행운
+                      뽑기권:{' '}
+                      <span className="font-bold text-amber-300">
+                        {profile.luckyGachaTickets}장
+                      </span>
                     </p>
                   </div>
+                </div>
+
+                {/* Grade probability table */}
+                <div className="mb-4 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/70">
+                  <div className="grid grid-cols-5 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] font-bold text-slate-400">
+                    <span>뽑기권 종류</span>
+                    {GACHA_GRADE_ORDER.map((g) => (
+                      <span key={g} className="text-center" style={{ color: GRADE_META[g].color }}>
+                        {GRADE_META[g].label}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-5 border-b border-slate-800/60 px-3 py-1.5 text-xs">
+                    <span className="font-semibold text-fuchsia-300">일반 뽑기권</span>
+                    {GACHA_GRADE_ORDER.map((g) => (
+                      <span key={g} className="text-center font-mono text-slate-200">
+                        {GACHA_RATES.normal[g]}%
+                      </span>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-5 px-3 py-1.5 text-xs">
+                    <span className="font-semibold text-amber-300">행운 뽑기권</span>
+                    {GACHA_GRADE_ORDER.map((g) => (
+                      <span key={g} className="text-center font-mono font-bold text-amber-200">
+                        {GACHA_RATES.lucky[g]}%
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   <button
                     disabled={busy || profile.gachaTickets < 1}
                     onClick={() =>
                       wrap(async () => {
-                        const res = await rollGacha(profile.id);
+                        const res = await rollGacha(profile.id, 'normal');
                         setGachaRes(res);
                         onProfileUpdate(res.profile);
                         sound.playUpgrade();
                       })
                     }
-                    className="rounded-xl bg-fuchsia-500 px-5 py-2.5 text-xs font-bold text-white hover:bg-fuchsia-400 disabled:opacity-40"
+                    className="rounded-xl bg-fuchsia-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-fuchsia-500 disabled:opacity-40"
                   >
-                    뽑기권 1장 사용
+                    일반 뽑기권 1장 사용 ({profile.gachaTickets})
+                  </button>
+                  <button
+                    disabled={busy || profile.luckyGachaTickets < 1}
+                    onClick={() =>
+                      wrap(async () => {
+                        const res = await rollGacha(profile.id, 'lucky');
+                        setGachaRes(res);
+                        onProfileUpdate(res.profile);
+                        sound.playUpgrade();
+                      })
+                    }
+                    className="rounded-xl bg-gradient-to-r from-amber-400 to-fuchsia-500 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-40"
+                  >
+                    ★ 행운 뽑기권 1장 사용 ({profile.luckyGachaTickets})
                   </button>
                 </div>
+
                 {gachaRes && (
                   <div className="mt-3 rounded-lg border border-fuchsia-500/40 bg-slate-950/80 p-3 text-xs">
-                    획득 유닛:{' '}
-                    <span className="font-bold text-amber-300">
-                      {TRAP_MAP[gachaRes.trapId]?.name}
-                    </span>
-                    {gachaRes.isDuplicate && (
-                      <span className="ml-2 text-emerald-300">
-                        (중복 보유 → +{gachaRes.refundGold} 로비 골드 환급!)
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-slate-400">
+                        [{gachaRes.ticketType === 'lucky' ? '행운 뽑기' : '일반 뽑기'}] 획득 유닛:
                       </span>
-                    )}
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                          GRADE_META[gachaRes.grade].bgClass
+                        }`}
+                      >
+                        {GRADE_META[gachaRes.grade].label}
+                      </span>
+                      <span className="font-bold text-amber-300">
+                        {TRAP_MAP[gachaRes.trapId]?.name}
+                      </span>
+                      {gachaRes.isDuplicate && (
+                        <span className="text-emerald-300">
+                          (중복 보유 → +{gachaRes.refundGold} 로비 골드 환급!)
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -412,6 +486,35 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                     className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950"
                   >
                     불러오기
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+                <label className="mb-1.5 block text-xs font-semibold text-amber-300">
+                  보상 코드 입력
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    placeholder="코드를 입력하세요 (예: hello)"
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                  />
+                  <button
+                    disabled={busy || !promoInput.trim()}
+                    onClick={() =>
+                      wrap(async () => {
+                        const res = await redeemPromoCode(profile.id, promoInput);
+                        onProfileUpdate(res.profile);
+                        setPromoInput('');
+                        setSuccessMsg(res.message);
+                        sound.playUpgrade();
+                      })
+                    }
+                    className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+                  >
+                    적용
                   </button>
                 </div>
               </div>

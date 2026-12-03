@@ -1,8 +1,10 @@
-export type TrapCategory = 'ranged' | 'melee' | 'economy' | 'support';
+export type TrapCategory = 'ranged' | 'melee' | 'slash' | 'economy' | 'support';
 export type PlacementRule = 'ground' | 'path';
 export type DamageElement = 'physical' | 'poison' | 'frost' | 'fire';
 export type MaterialTier = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type UnlockSource = 'starter' | 'shop' | 'level' | 'gacha';
+export type UnitGrade = 'common' | 'rare' | 'epic' | 'legendary';
+export type GachaTicketType = 'normal' | 'lucky';
 
 export interface MaterialInfo {
   tier: MaterialTier;
@@ -24,11 +26,14 @@ export interface SupportBuffSpec {
 export interface TrapDefinition {
   id: string;
   name: string;
+  grade: UnitGrade;
+  maxPlaceCount: number;
   category: TrapCategory;
   placement: PlacementRule;
   element: DamageElement;
   isAoe: boolean;
   aoeRadius?: number; // in grid tiles
+  slashArcRad?: number; // fan sweep angle in radians for slash traps
   cost: number;
   baseDamage: number;
   baseCooldown: number; // seconds
@@ -58,7 +63,11 @@ export interface TrapDefinition {
     | 'war_drum'
     | 'anvil'
     | 'abundance_altar'
-    | 'lighthouse';
+    | 'lighthouse'
+    | 'iron_blade'
+    | 'frost_greatsword'
+    | 'flame_katana'
+    | 'abyss_scythe';
 }
 
 export type EnemyStyle =
@@ -81,6 +90,7 @@ export interface EnemyDefinition {
   speed: number; // tiles per second
   rewardGold: number;
   towerDamage: number;
+  attackCooldown: number;
   isBoss: boolean;
   bossTier?: 'mid' | 'major' | 'final';
   color: string;
@@ -90,6 +100,14 @@ export interface EnemyDefinition {
 export interface GridCoord {
   x: number;
   y: number;
+}
+
+export interface StageTheme {
+  bg: string;
+  groundA: string;
+  groundB: string;
+  pathFill: string;
+  pathStroke: string;
 }
 
 export interface StageDefinition {
@@ -105,6 +123,10 @@ export interface StageDefinition {
   baseTrapLimit: number;
   wave50MaxExtraLimit: number;
   wave50ExpandCost: number;
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+  maxWaves?: number;
+  isCustom?: boolean;
+  theme?: StageTheme;
 }
 
 export type RelicType =
@@ -124,7 +146,7 @@ export interface RelicDefinition {
 
 export interface BossDropItem {
   id: string;
-  kind: 'gold_potion' | 'xp_potion' | 'gacha_ticket' | 'relic';
+  kind: 'gold_potion' | 'xp_potion' | 'gacha_ticket' | 'lucky_gacha_ticket' | 'relic';
   name: string;
   description: string;
   relicType?: RelicType;
@@ -141,6 +163,8 @@ export interface PlayerProfile {
   xpToNext: number;
   lobbyGold: number;
   gachaTickets: number;
+  luckyGachaTickets: number;
+  redeemedCodes: string[];
   unlockedTrapIds: string[];
   deckTrapIds: string[];
   claimedLevelRewards: number[];
@@ -187,6 +211,8 @@ export interface EnemySnapshot {
   poisonRemaining: number;
   frostRemaining: number;
   burnRemaining: number;
+  meleeSlowRemaining: number;
+  isAttackingTower: boolean;
 }
 
 export interface ProjectileSnapshot {
@@ -199,17 +225,37 @@ export interface ProjectileSnapshot {
   isAoe: boolean;
   aoeRadius?: number;
   progress: number; // 0..1
+  sourceKind?: 'trap' | 'tower';
 }
 
 export interface EffectSnapshot {
   id: string;
-  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn';
+  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn' | 'tower_hit' | 'slash_arc';
   x: number;
   y: number;
   radius: number;
   element: DamageElement;
   ttl: number;
   text?: string;
+  angle?: number;
+  arcSpan?: number;
+}
+
+export type TowerUpgradeStat = 'attack' | 'speed' | 'hp';
+
+export interface TowerStatsSnapshot {
+  attackLevel: number;
+  speedLevel: number;
+  hpLevel: number;
+  maxLevel: number;
+  attack: number;
+  cooldown: number;
+  range: number;
+  upgradeCosts: {
+    attack: number | null;
+    speed: number | null;
+    hp: number | null;
+  };
 }
 
 export interface GamePlayerState {
@@ -219,6 +265,7 @@ export interface GamePlayerState {
   gold: number;
   trapCount: number;
   trapLimit: number;
+  placedCountByTrap: Record<string, number>;
   extraLimitPurchased: number;
   deckTrapIds: string[];
   ready: boolean;
@@ -227,6 +274,7 @@ export interface GamePlayerState {
 export interface GameSnapshot {
   roomCode: string;
   stageId: string;
+  stage: StageDefinition;
   mode: 'solo' | 'coop';
   status: 'lobby' | 'playing' | 'victory' | 'defeat';
   phase: 'prep' | 'combat';
@@ -236,6 +284,7 @@ export interface GameSnapshot {
   wave50ExpandUnlocked: boolean;
   towerHp: number;
   towerMaxHp: number;
+  towerStats: TowerStatsSnapshot;
   players: GamePlayerState[];
   traps: PlacedTrapSnapshot[];
   enemies: EnemySnapshot[];
@@ -254,13 +303,20 @@ export interface GameSnapshot {
 }
 
 export type ClientWsMessage =
-  | { type: 'create_room'; playerId: string; mode: 'solo' | 'coop'; stageId: string }
+  | {
+      type: 'create_room';
+      playerId: string;
+      mode: 'solo' | 'coop';
+      stageId: string;
+      customStage?: StageDefinition;
+    }
   | { type: 'join_room'; playerId: string; roomCode: string }
   | { type: 'start_game'; playerId: string }
   | { type: 'place_trap'; playerId: string; trapId: string; gx: number; gy: number }
   | { type: 'upgrade_trap'; playerId: string; placedId: string }
   | { type: 'sell_trap'; playerId: string; placedId: string }
   | { type: 'expand_trap_limit'; playerId: string }
+  | { type: 'upgrade_tower'; playerId: string; stat: TowerUpgradeStat }
   | { type: 'set_speed'; playerId: string; speed: 1 | 2 };
 
 export type ServerWsMessage =
