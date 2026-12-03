@@ -1,0 +1,27 @@
+# /etc/systemd/system/s-defence.service 예시
+# 시스템 Node와 분리된 /opt/s-defence-node 환경으로 s-defence를 단독 실행합니다.
+
+[Unit]
+Description=S-Defence Game Server
+After=network.target
+
+[Service]
+Type=simple
+# OCI Oracle Linux 기본 유저(opc) 또는 서비스 전용 유저로 수정하세요
+User=opc
+WorkingDirectory=/opt/s-defence
+
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+# 다른 프로젝트와 겹치지 않는 포트로 변경 가능합니다
+Environment=PORT=3001
+# DB 파일을 프로젝트 코드와 분리된 경로에 저장합니다
+Environment=DATA_DIR=/opt/s-defence/server/data
+
+# 독립 설치된 Node 22 바이너리를 직접 지정하여 실행
+ExecStart=/opt/s-defence-node/bin/node /opt/s-defence/server/dist/index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
