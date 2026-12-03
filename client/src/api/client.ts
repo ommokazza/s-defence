@@ -10,8 +10,14 @@ export function savePlayerId(id: string): void {
   localStorage.setItem(STORAGE_PLAYER_ID, id);
 }
 
+export function getBaseUrl(): string {
+  const raw = import.meta.env.BASE_URL || '/';
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
 async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const targetUrl = url.startsWith('/') ? `${getBaseUrl()}${url.slice(1)}` : url;
+  const res = await fetch(targetUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

@@ -22,7 +22,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { initProfile } from './api/client';
+import { getBaseUrl, initProfile } from './api/client';
 import { LobbyModals, ModalTab } from './components/LobbyModals';
 import { CustomStageEditor } from './components/CustomStageEditor';
 import { GameView } from './components/GameView';
@@ -66,7 +66,7 @@ export function App() {
     setErrorMsg(null);
     wsRef.current?.close();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    const ws = new WebSocket(`${proto}//${window.location.host}${getBaseUrl()}ws`);
     wsRef.current = ws;
 
     ws.onopen = () => {
