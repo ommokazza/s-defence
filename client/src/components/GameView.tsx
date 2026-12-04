@@ -1,17 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import {
+  EnemyTrait,
   GameSnapshot,
   GRADE_META,
   MATERIALS,
   TowerUpgradeStat,
   TRAP_MAP,
+  TrapTargetMode,
 } from '@s-defence/shared';
 import {
   ArrowUpCircle,
   Coins,
+  Crosshair,
   FastForward,
   Heart,
   LogOut,
+  Play,
   PlusCircle,
   Shield,
   Sparkles,
@@ -21,6 +25,21 @@ import {
 import { GameCanvas } from '../game/GameCanvas';
 import { TrapBadges } from './TrapBadges';
 
+const TARGET_MODE_OPTIONS: Array<{ mode: TrapTargetMode; label: string }> = [
+  { mode: 'first', label: '선두' },
+  { mode: 'strong', label: '강적' },
+  { mode: 'weak', label: '마무리' },
+  { mode: 'fast', label: '고속' },
+];
+
+const TRAIT_LABELS: Record<EnemyTrait, string> = {
+  armored: '장갑',
+  fast: '고속',
+  regen: '재생',
+  shielded: '마법저항',
+  swarm: '물량',
+};
+
 interface GameViewProps {
   snapshot: GameSnapshot;
   myPlayerId: string;
@@ -28,6 +47,8 @@ interface GameViewProps {
   onPlaceTrap: (trapId: string, gx: number, gy: number) => void;
   onUpgradeTrap: (placedId: string) => void;
   onSellTrap: (placedId: string) => void;
+  onSetTrapTarget: (placedId: string, targetMode: TrapTargetMode) => void;
+  onCallNextWave: () => void;
   onExpandLimit: () => void;
   onUpgradeTower: (stat: TowerUpgradeStat) => void;
   onSetSpeed: (speed: 1 | 2) => void;
@@ -41,6 +62,8 @@ export const GameView: React.FC<GameViewProps> = ({
   onPlaceTrap,
   onUpgradeTrap,
   onSellTrap,
+  onSetTrapTarget,
+  onCallNextWave,
   onExpandLimit,
   onUpgradeTower,
   onSetSpeed,
@@ -214,7 +237,39 @@ export const GameView: React.FC<GameViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {snapshot.nextWavePreview && (
+            <div
+              className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] xl:flex ${
+                snapshot.nextWavePreview.isBoss
+                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                  : 'border-slate-700 bg-slate-800/80 text-slate-300'
+              }`}
+              title={`출현 적: ${snapshot.nextWavePreview.enemyNames.join(', ')}`}
+            >
+              <span className="font-bold">
+                다음 W{snapshot.nextWavePreview.wave}
+                {snapshot.nextWavePreview.isBoss ? ' [보스]' : ''}
+              </span>
+              {snapshot.nextWavePreview.traits.length > 0 && (
+                <span className="text-amber-300">
+                  ({snapshot.nextWavePreview.traits.map((t) => TRAIT_LABELS[t]).join('·')})
+                </span>
+              )}
+            </div>
+          )}
+
+          {snapshot.canCallNextWave && (
+            <button
+              onClick={onCallNextWave}
+              className="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-black text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400"
+              title="다음 웨이브를 즉시 시작하고 보너스 골드를 획득합니다"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              웨이브 즉시 시작 (+G)
+            </button>
+          )}
+
           {snapshot.wave50ExpandUnlocked &&
             me &&
             me.extraLimitPurchased < stage.wave50MaxExtraLimit && (
@@ -467,6 +522,31 @@ export const GameView: React.FC<GameViewProps> = ({
 
               {selectedPlaced.ownerId === myPlayerId ? (
                 <div className="space-y-2">
+                  {selectedPlacedDef.category !== 'economy' &&
+                    selectedPlacedDef.category !== 'support' &&
+                    selectedPlacedDef.category !== 'melee' && (
+                      <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+                        <div className="mb-1.5 flex items-center gap-1 text-[11px] font-bold text-slate-300">
+                          <Crosshair className="h-3.5 w-3.5 text-amber-400" />
+                          공격 타겟 우선순위
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {TARGET_MODE_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.mode}
+                              onClick={() => onSetTrapTarget(selectedPlaced.id, opt.mode)}
+                              className={`rounded py-1 text-[11px] font-bold transition ${
+                                selectedPlaced.targetMode === opt.mode
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   {selectedPlaced.upgradeCost !== null ? (
                     <button
                       onClick={() => onUpgradeTrap(selectedPlaced.id)}
@@ -507,15 +587,27 @@ export const GameView: React.FC<GameViewProps> = ({
           ) : (
             <div className="flex flex-1 flex-col justify-between text-xs text-slate-400">
               <div>
-                <h3 className="mb-2 text-sm font-bold text-slate-200">전투 가이드</h3>
-                <ul className="space-y-2 leading-relaxed">
-                  <li>• 아래 덱에서 함정을 선택한 뒤 맵 타일을 클릭해 설치하세요.</li>
+                <h3 className="mb-2 text-sm font-bold text-slate-200">전략 전투 가이드</h3>
+                <ul className="space-y-1.5 leading-relaxed">
                   <li>
-                    • <span className="text-sky-300">원거리·베기·경제·지원</span>은 경로 밖,{' '}
-                    <span className="text-rose-300">근거리</span>는 경로 위에만 설치됩니다.
+                    • <span className="text-rose-300">근거리</span>는 경로 위,{' '}
+                    <span className="text-sky-300">원거리·베기·저격·연쇄·약화·경제·지원</span>은
+                    경로 밖에 설치하세요.
                   </li>
-                  <li>• 설치된 함정을 클릭하면 스탯 확인 및 7단계 재질 업그레이드가 가능합니다.</li>
-                  <li>• 5/10 웨이브마다 보스가 출현하며 특별한 전리품을 드랍합니다.</li>
+                  <li>
+                    • 설치된 함정을 클릭해 <span className="text-amber-300">타겟 우선순위</span>
+                    (선두/강적/마무리/고속)와 7단계 재질 업그레이드를 조절하세요.
+                  </li>
+                  <li>
+                    • <span className="text-slate-200">적 특성 공략</span>: 장갑→저격(방관)/원소,
+                    마법저항→물리/베기, 재생→화상·독·약화.
+                  </li>
+                  <li>
+                    • <span className="text-cyan-300">속성 시너지</span>: 냉기+물리=
+                    <span className="text-cyan-200">쇄빙(+25%)</span>, 화상+독=
+                    <span className="text-orange-300">화독(+20%)</span>.
+                  </li>
+                  <li>• 준비 완료 시 상단 웨이브 즉시 시작으로 보너스 골드를 챙기세요!</li>
                 </ul>
               </div>
               {snapshot.bossDropsEarned.length > 0 && (

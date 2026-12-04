@@ -1,17 +1,34 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ENEMIES,
   ENEMY_MAP,
   extractWaypointsFromGrid,
+  GACHA_GRADE_ORDER,
   GACHA_RATES,
+  GRADE_META,
   MATERIALS,
+  MAX_DECK_SIZE,
   PlayerProfile,
+  SHOP_GRADE_RATES,
+  SHOP_RESTOCK_INTERVAL_MS,
   STAGES,
   STARTER_TRAP_IDS,
+  TRAP_MAP,
   TRAPS,
   validateCustomStage,
 } from '@s-defence/shared';
-import { createPlayer, deletePlayer, redeemPromoCode, useGachaTicket } from './db.js';
+import {
+  buyTrapFromShop,
+  completeTutorial,
+  createPlayer,
+  deletePlayer,
+  getPlayer,
+  redeemPromoCode,
+  refreshShopForPlayer,
+  updateDeck,
+  useGachaTicket,
+} from './db.js';
 import { GameEngine } from './gameEngine.js';
 
 function makeProfile(id: string, extraDeck: string[] = []): PlayerProfile {
@@ -27,8 +44,14 @@ function makeProfile(id: string, extraDeck: string[] = []): PlayerProfile {
     luckyGachaTickets: 0,
     redeemedCodes: [],
     unlockedTrapIds: TRAPS.map((t) => t.id),
-    deckTrapIds: [...STARTER_TRAP_IDS, ...extraDeck].slice(0, 6),
+    deckTrapIds: [...STARTER_TRAP_IDS, ...extraDeck].slice(0, MAX_DECK_SIZE),
     claimedLevelRewards: [],
+    tutorialCompleted: true,
+    shop: {
+      cycleId: 1,
+      nextRestockAt: Date.now() + SHOP_RESTOCK_INTERVAL_MS,
+      slots: [],
+    },
     potions: {
       goldBoostCharges: 0,
       xpBoostCharges: 0,
@@ -161,29 +184,33 @@ describe('GameEngine Core Rules', () => {
     assert.equal(engine.players[0].extraLimitPurchased, 1);
   });
 
-  it('enforces per-unit placement limits scaled by grade (common 8, legendary 2)', () => {
+  it('enforces per-unit placement limits scaled by 8 grades (common 6, legendary 2, ancient/mythic/transcendent 1)', () => {
     const engine = new GameEngine('ROOM07', 'stage_1', 'solo');
-    engine.addPlayer(makeProfile('p1', ['hell_obelisk']));
+    engine.addPlayer(makeProfile('p1', ['hell_obelisk', 'ancient_golem_cannon']));
     engine.startGame();
     engine.players[0].gold = 50000;
 
-    // Common unit (auto_crossbow): up to 8 allowed
-    for (let x = 0; x < 8; x++) {
+    // Common unit (auto_crossbow): up to 6 allowed
+    for (let x = 0; x < 6; x++) {
       engine.placeTrap('p1', 'auto_crossbow', x, 0);
     }
-    assert.equal(engine.players[0].placedCountByTrap['auto_crossbow'], 8);
-    assert.throws(() => engine.placeTrap('p1', 'auto_crossbow', 8, 0));
+    assert.equal(engine.players[0].placedCountByTrap['auto_crossbow'], 6);
+    assert.throws(() => engine.placeTrap('p1', 'auto_crossbow', 6, 0));
 
-    // Another unit can still be placed independently (not capped at 12 total)
+    // Another unit can still be placed independently
     for (let x = 0; x < 6; x++) {
       engine.placeTrap('p1', 'scarecrow_farm', x, 2);
     }
-    assert.equal(engine.players[0].trapCount, 14);
+    assert.equal(engine.players[0].trapCount, 12);
 
     // Legendary unit (hell_obelisk): max 2 allowed
     engine.placeTrap('p1', 'hell_obelisk', 8, 2);
     engine.placeTrap('p1', 'hell_obelisk', 9, 2);
     assert.throws(() => engine.placeTrap('p1', 'hell_obelisk', 10, 2));
+
+    // Ancient unit: max 1 allowed
+    engine.placeTrap('p1', 'ancient_golem_cannon', 11, 2);
+    assert.throws(() => engine.placeTrap('p1', 'ancient_golem_cannon', 12, 2));
   });
 
   it('gives a large stat jump from Iron (tier 3) to Silver (tier 4) and higher enemy kill gold', () => {
@@ -261,7 +288,7 @@ describe('GameEngine Core Rules', () => {
     assert.equal(eng.getEnemyAttackSpeedMult(e), 1);
 
     e.meleeSlowRemaining = 1.5;
-    assert.equal(eng.getEnemyMoveSpeedMult(e), 0.75);
+    assert.equal(eng.getEnemyMoveSpeedMult(e), 0.9);
     e.meleeSlowRemaining = 0;
 
     e.poisonRemaining = 3;
@@ -326,12 +353,19 @@ describe('GameEngine Core Rules', () => {
     );
   });
 
-  it('supports normal/lucky gacha probabilities and hello promo code granting 5 lucky tickets once', () => {
+  it('supports 8-grade normal/lucky/shop probabilities with reduced epic/legendary rates and hello promo code', () => {
     const normalSum = Object.values(GACHA_RATES.normal).reduce((a, b) => a + b, 0);
     const luckySum = Object.values(GACHA_RATES.lucky).reduce((a, b) => a + b, 0);
-    assert.equal(normalSum, 100);
-    assert.equal(luckySum, 100);
+    const shopSum = Object.values(SHOP_GRADE_RATES).reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(normalSum - 100) < 1e-6, `normalSum=${normalSum}`);
+    assert.ok(Math.abs(luckySum - 100) < 1e-6, `luckySum=${luckySum}`);
+    assert.ok(Math.abs(shopSum - 100) < 1e-6, `shopSum=${shopSum}`);
+    assert.ok(GACHA_RATES.normal.epic < 6 && GACHA_RATES.normal.legendary < 2);
+    assert.ok(SHOP_GRADE_RATES.epic < 6 && SHOP_GRADE_RATES.legendary < 2);
     assert.ok(GACHA_RATES.lucky.legendary > GACHA_RATES.normal.legendary);
+    assert.equal(GRADE_META.epic.label, '에픽');
+    assert.equal(GRADE_META.ancient.label, '고대');
+    assert.equal(GACHA_GRADE_ORDER.length, 8);
 
     const p = createPlayer('GachaTester');
     try {
@@ -423,5 +457,186 @@ describe('GameEngine Core Rules', () => {
     assert.equal(snap.towerMaxHp, 600);
     assert.equal(snap.maxWaves, 20);
     assert.equal(snap.players[0].gold, 5000);
+  });
+
+  it('defines 8 grades (with ancient), 8 categories, >=45 unique units, lower boss speeds, and higher upgrade costs', () => {
+    assert.ok(TRAPS.length >= 45, `Expected >=45 traps, got ${TRAPS.length}`);
+    const ids = new Set(TRAPS.map((t) => t.id));
+    assert.equal(ids.size, TRAPS.length, 'All trap IDs must be unique');
+
+    for (const grade of GACHA_GRADE_ORDER) {
+      const count = TRAPS.filter((t) => t.grade === grade).length;
+      assert.ok(count >= 3, `Grade ${grade} should have at least 3 traps, got ${count}`);
+    }
+
+    const categories = new Set(TRAPS.map((t) => t.category));
+    for (const cat of ['ranged', 'melee', 'slash', 'sniper', 'chain', 'debuff', 'economy', 'support']) {
+      assert.ok(categories.has(cat as never), `Missing category ${cat}`);
+    }
+
+    // Clear grade power separation
+    assert.ok(TRAP_MAP['starlight_prism'].baseDamage > TRAP_MAP['ancient_golem_cannon'].baseDamage);
+    assert.ok(TRAP_MAP['ancient_golem_cannon'].baseDamage > TRAP_MAP['meteor_altar'].baseDamage);
+    assert.ok(TRAP_MAP['meteor_altar'].baseDamage > TRAP_MAP['hell_obelisk'].baseDamage);
+    assert.ok(TRAP_MAP['hell_obelisk'].baseDamage > TRAP_MAP['soul_cannon'].baseDamage);
+    assert.ok(TRAP_MAP['soul_cannon'].baseDamage > TRAP_MAP['auto_crossbow'].baseDamage);
+
+    // Higher upgrade cost multipliers
+    assert.ok(MATERIALS[1].upgradeCostMultiplier >= 1.0);
+    assert.ok(MATERIALS[6].upgradeCostMultiplier >= 9.0);
+
+    // Reduced boss movement speeds
+    for (const enemy of ENEMIES.filter((e) => e.isBoss)) {
+      assert.ok(enemy.speed <= 0.85, `Boss ${enemy.id} speed ${enemy.speed} should be <= 0.85`);
+    }
+  });
+
+  it('supports 7-slot deck limit, 3-hour deduplicated shop restock, and one-time tutorial completion', () => {
+    const baseNow =
+      Math.floor(Date.now() / SHOP_RESTOCK_INTERVAL_MS) * SHOP_RESTOCK_INTERVAL_MS + 1000;
+    const p = createPlayer('ShopTutorialTester', baseNow);
+    try {
+      assert.equal(p.tutorialCompleted, false);
+      const afterTut = completeTutorial(p.id);
+      assert.equal(afterTut.tutorialCompleted, true);
+      assert.equal(getPlayer(p.id, baseNow)!.tutorialCompleted, true);
+
+      // Shop slots have no duplicate trapIds and none already owned
+      const slotIds = p.shop.slots.map((s) => s.trapId);
+      assert.equal(new Set(slotIds).size, slotIds.length, 'Shop slots must not contain duplicates');
+      for (const id of slotIds) {
+        assert.ok(!p.unlockedTrapIds.includes(id), 'Shop must not display already owned traps');
+      }
+
+      // Same 3-hour cycle -> same cycleId and same slots
+      const sameCycle = refreshShopForPlayer(p.id, baseNow + 60_000);
+      assert.equal(sameCycle.shop.cycleId, p.shop.cycleId);
+      assert.deepEqual(sameCycle.shop.slots, p.shop.slots);
+
+      // Buy an affordable displayed slot (starter lobbyGold is 300) if present
+      const affordableSlot = sameCycle.shop.slots.find((s) => s.price <= sameCycle.lobbyGold);
+      let purchasedId: string | null = null;
+      if (affordableSlot) {
+        const bought = buyTrapFromShop(p.id, affordableSlot.trapId, baseNow + 60_000);
+        purchasedId = affordableSlot.trapId;
+        assert.ok(bought.unlockedTrapIds.includes(purchasedId));
+        assert.equal(
+          bought.shop.slots.find((s) => s.trapId === purchasedId)!.sold,
+          true
+        );
+      }
+
+      // Restock after 3 hours -> new cycle, no duplicates, purchased unit excluded
+      const nextCycle = refreshShopForPlayer(p.id, baseNow + SHOP_RESTOCK_INTERVAL_MS);
+      assert.equal(nextCycle.shop.cycleId, p.shop.cycleId + 1);
+      const nextIds = nextCycle.shop.slots.map((s) => s.trapId);
+      assert.equal(new Set(nextIds).size, nextIds.length);
+      if (purchasedId) {
+        assert.ok(!nextIds.includes(purchasedId), 'Owned unit must not reappear after restock');
+      }
+
+      // Verify buying a non-displayed trap fails
+      assert.throws(() => buyTrapFromShop(p.id, 'auto_crossbow', baseNow));
+
+      // Verify 7-slot deck allowed and 8-slot deck rejected
+      const promo = redeemPromoCode(p.id, 'hello');
+      let latest = promo.profile;
+      for (let i = 0; i < 5; i++) {
+        latest = useGachaTicket(p.id, 'lucky').profile;
+      }
+      if (latest.unlockedTrapIds.length >= 7) {
+        const d7 = updateDeck(p.id, latest.unlockedTrapIds.slice(0, 7));
+        assert.equal(d7.deckTrapIds.length, 7);
+      }
+      if (latest.unlockedTrapIds.length >= 8) {
+        assert.throws(() => updateDeck(p.id, latest.unlockedTrapIds.slice(0, 8)));
+      }
+    } finally {
+      deletePlayer(p.id);
+    }
+  });
+
+  it('supports strategic targeting, sniper armorPierce, chain lightning, debuff vuln/antiHeal, shatter synergy, and early wave call', () => {
+    const engine = new GameEngine('ROOM12', 'stage_1', 'solo');
+    const p1 = makeProfile('p1', ['longbow_post', 'spark_coil']);
+    p1.deckTrapIds = [
+      'auto_crossbow',
+      'longbow_post',
+      'spark_coil',
+      'plague_censer',
+      'frost_spire',
+      'spike_trap',
+      'war_drum',
+    ];
+    engine.addPlayer(p1);
+    engine.startGame();
+    engine.players[0].gold = 5000;
+
+    // Early wave call during prep grants bonus gold and starts wave 1
+    assert.equal(engine.canCallNextWave(), true);
+    const goldBeforeCall = engine.players[0].gold;
+    const bonus = engine.callNextWave('p1');
+    assert.ok(bonus >= 10);
+    assert.equal(engine.players[0].gold, goldBeforeCall + bonus);
+    assert.equal(engine.phase, 'combat');
+    assert.equal(engine.wave, 1);
+
+    // Place sniper (defaults to 'strong'), chain, and debuff
+    engine.placeTrap('p1', 'longbow_post', 4, 2);
+    engine.placeTrap('p1', 'spark_coil', 6, 2);
+    engine.placeTrap('p1', 'plague_censer', 8, 2);
+
+    const snap0 = engine.getSnapshot();
+    const sniper = snap0.traps.find((t) => t.trapId === 'longbow_post')!;
+    assert.equal(sniper.targetMode, 'strong');
+    engine.setTrapTargetMode('p1', sniper.id, 'weak');
+    assert.equal(engine.getSnapshot().traps.find((t) => t.id === sniper.id)!.targetMode, 'weak');
+
+    // Clear auto-spawned wave 1 queue and spawn controlled test enemies
+    const eng = engine as unknown as {
+      spawnQueue: unknown[];
+      enemies: Array<{
+        id: string;
+        x: number;
+        y: number;
+        hp: number;
+        maxHp: number;
+        armor: number;
+        frostRemaining: number;
+        vulnRemaining: number;
+        antiHealRemaining: number;
+      }>;
+      spawnEnemy: (id: string, mult: number) => void;
+    };
+    eng.spawnQueue = [];
+    eng.enemies = [];
+
+    // 3 enemies close to spark_coil (6,2) -> chain attack should hit multiple enemies and emit chain_lightning
+    eng.spawnEnemy('bone_knight', 5);
+    eng.spawnEnemy('bone_knight', 5);
+    eng.spawnEnemy('zombie', 5);
+    eng.enemies[0].x = 5.8;
+    eng.enemies[0].y = 1.0;
+    eng.enemies[1].x = 6.4;
+    eng.enemies[1].y = 1.0;
+    eng.enemies[2].x = 7.0;
+    eng.enemies[2].y = 1.0;
+    eng.enemies[0].frostRemaining = 3.0; // triggers shatter synergy on physical hit!
+
+    const hpBefore = eng.enemies.map((e) => e.hp);
+    for (let i = 0; i < 12; i++) engine.step(0.05);
+
+    const snapAfter = engine.getSnapshot();
+    assert.ok(eng.enemies[0].hp < hpBefore[0], 'First enemy damaged');
+    assert.ok(eng.enemies[1].hp < hpBefore[1], 'Second enemy hit via chain lightning');
+    assert.ok(
+      snapAfter.effects.some((fx) => fx.kind === 'chain_lightning') ||
+        eng.enemies[2].hp < hpBefore[2],
+      'Chain lightning should propagate across nearby enemies'
+    );
+    assert.ok(
+      eng.enemies.some((e) => e.vulnRemaining > 0 || e.antiHealRemaining > 0),
+      'Debuff unit should apply vulnerability / antiHeal'
+    );
   });
 });

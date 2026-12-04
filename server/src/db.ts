@@ -4,11 +4,18 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   BossDropItem,
   GACHA_DUPLICATE_REFUND,
+  GACHA_GRADE_ORDER,
   GachaTicketType,
   LEVEL_REWARDS,
+  MAX_DECK_SIZE,
   PlayerProfile,
   RelicType,
   rollGachaGrade,
+  rollShopGrade,
+  SHOP_RESTOCK_INTERVAL_MS,
+  SHOP_SLOT_COUNT,
+  ShopSlot,
+  ShopState,
   STARTER_TRAP_IDS,
   TRAP_MAP,
   TRAPS,
@@ -45,6 +52,9 @@ db.exec(`
     active_gold_boost INTEGER NOT NULL DEFAULT 0,
     active_xp_boost INTEGER NOT NULL DEFAULT 0,
     relics TEXT NOT NULL DEFAULT '{}',
+    shop_cycle_id INTEGER NOT NULL DEFAULT 0,
+    shop_slots TEXT NOT NULL DEFAULT '[]',
+    tutorial_completed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   );
 `);
@@ -58,6 +68,9 @@ function ensureColumn(table: string, column: string, definition: string): void {
 
 ensureColumn('players', 'lucky_gacha_tickets', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('players', 'redeemed_codes', "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn('players', 'shop_cycle_id', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('players', 'shop_slots', "TEXT NOT NULL DEFAULT '[]'");
+ensureColumn('players', 'tutorial_completed', 'INTEGER NOT NULL DEFAULT 0');
 
 interface PlayerRow {
   id: string;
@@ -77,6 +90,9 @@ interface PlayerRow {
   active_gold_boost: number;
   active_xp_boost: number;
   relics: string;
+  shop_cycle_id: number;
+  shop_slots: string;
+  tutorial_completed: number;
 }
 
 const DEFAULT_RELICS: Record<RelicType, number> = {
@@ -87,8 +103,97 @@ const DEFAULT_RELICS: Record<RelicType, number> = {
   start_gold_flat: 0,
 };
 
-function rowToProfile(row: PlayerRow): PlayerProfile {
+export function getCurrentShopCycle(nowMs = Date.now()): {
+  cycleId: number;
+  nextRestockAt: number;
+} {
+  const cycleId = Math.floor(nowMs / SHOP_RESTOCK_INTERVAL_MS);
+  const nextRestockAt = (cycleId + 1) * SHOP_RESTOCK_INTERVAL_MS;
+  return { cycleId, nextRestockAt };
+}
+
+export function generateShopSlots(unlockedTrapIds: string[]): ShopSlot[] {
+  const ownedSet = new Set(unlockedTrapIds);
+  const candidates = TRAPS.filter(
+    (t) =>
+      t.unlockSource !== 'starter' &&
+      t.unlockSource !== 'level' &&
+      Boolean(t.shopPrice) &&
+      !ownedSet.has(t.id)
+  );
+
+  const pickedIds = new Set<string>();
+  const slots: ShopSlot[] = [];
+  const targetCount = Math.min(SHOP_SLOT_COUNT, candidates.length);
+
+  for (let i = 0; i < targetCount; i++) {
+    const rolledGrade = rollShopGrade();
+    const rolledIdx = GACHA_GRADE_ORDER.indexOf(rolledGrade);
+
+    let pool = candidates.filter((t) => t.grade === rolledGrade && !pickedIds.has(t.id));
+
+    // Fallback to nearest lower grade first, then higher grade if empty
+    if (pool.length === 0) {
+      for (let dist = 1; dist < GACHA_GRADE_ORDER.length && pool.length === 0; dist++) {
+        if (rolledIdx - dist >= 0) {
+          const lowerGrade = GACHA_GRADE_ORDER[rolledIdx - dist];
+          pool = candidates.filter((t) => t.grade === lowerGrade && !pickedIds.has(t.id));
+        }
+        if (pool.length === 0 && rolledIdx + dist < GACHA_GRADE_ORDER.length) {
+          const upperGrade = GACHA_GRADE_ORDER[rolledIdx + dist];
+          pool = candidates.filter((t) => t.grade === upperGrade && !pickedIds.has(t.id));
+        }
+      }
+    }
+
+    if (pool.length === 0) break;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    pickedIds.add(picked.id);
+    slots.push({
+      trapId: picked.id,
+      price: picked.shopPrice!,
+      sold: false,
+    });
+  }
+
+  return slots;
+}
+
+function ensureShopSyncedForRow(row: PlayerRow, nowMs = Date.now()): ShopState {
+  const { cycleId, nextRestockAt } = getCurrentShopCycle(nowMs);
+  const unlockedTrapIds = JSON.parse(row.unlocked_traps) as string[];
+  let slots: ShopSlot[] = [];
+  try {
+    slots = JSON.parse(row.shop_slots || '[]') as ShopSlot[];
+  } catch {
+    slots = [];
+  }
+
+  // Filter out any invalid/removed trap IDs from stale DB rows
+  const validSlots = slots.filter((s) => Boolean(TRAP_MAP[s.trapId]));
+  const needsRestock =
+    row.shop_cycle_id !== cycleId ||
+    validSlots.length !== slots.length ||
+    (row.shop_cycle_id === 0 && validSlots.length === 0);
+
+  if (needsRestock) {
+    const freshSlots = generateShopSlots(unlockedTrapIds);
+    db.prepare('UPDATE players SET shop_cycle_id = ?, shop_slots = ? WHERE id = ?').run(
+      cycleId,
+      JSON.stringify(freshSlots),
+      row.id
+    );
+    row.shop_cycle_id = cycleId;
+    row.shop_slots = JSON.stringify(freshSlots);
+    return { cycleId, nextRestockAt, slots: freshSlots };
+  }
+
+  return { cycleId, nextRestockAt, slots: validSlots };
+}
+
+function rowToProfile(row: PlayerRow, nowMs = Date.now()): PlayerProfile {
   const parsedRelics = JSON.parse(row.relics || '{}') as Partial<Record<RelicType, number>>;
+  const shop = ensureShopSyncedForRow(row, nowMs);
   return {
     id: row.id,
     syncCode: row.sync_code,
@@ -103,6 +208,8 @@ function rowToProfile(row: PlayerRow): PlayerProfile {
     unlockedTrapIds: JSON.parse(row.unlocked_traps),
     deckTrapIds: JSON.parse(row.deck_traps),
     claimedLevelRewards: JSON.parse(row.claimed_rewards),
+    tutorialCompleted: (row.tutorial_completed ?? 0) === 1,
+    shop,
     potions: {
       goldBoostCharges: row.gold_potions,
       xpBoostCharges: row.xp_potions,
@@ -122,26 +229,36 @@ function generateSyncCode(): string {
   return code;
 }
 
-export function getPlayer(playerId: string): PlayerProfile | null {
+export function getPlayer(playerId: string, nowMs = Date.now()): PlayerProfile | null {
   const stmt = db.prepare('SELECT * FROM players WHERE id = ?');
   const row = stmt.get(playerId) as PlayerRow | undefined;
-  return row ? rowToProfile(row) : null;
+  return row ? rowToProfile(row, nowMs) : null;
 }
 
-export function createPlayer(nickname = '수호자'): PlayerProfile {
+export function refreshShopForPlayer(playerId: string, nowMs = Date.now()): PlayerProfile {
+  const profile = getPlayer(playerId, nowMs);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  return profile;
+}
+
+export function createPlayer(nickname = '수호자', nowMs = Date.now()): PlayerProfile {
   const id = `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   let syncCode = generateSyncCode();
   while (db.prepare('SELECT 1 FROM players WHERE sync_code = ?').get(syncCode)) {
     syncCode = generateSyncCode();
   }
   const starter = JSON.stringify(STARTER_TRAP_IDS);
+  const { cycleId } = getCurrentShopCycle(nowMs);
+  const initialSlots = generateShopSlots(STARTER_TRAP_IDS);
+
   const stmt = db.prepare(`
     INSERT INTO players (
       id, sync_code, nickname, level, xp, lobby_gold, gacha_tickets,
       lucky_gacha_tickets, redeemed_codes,
       unlocked_traps, deck_traps, claimed_rewards, gold_potions, xp_potions,
-      active_gold_boost, active_xp_boost, relics, created_at
-    ) VALUES (?, ?, ?, 1, 0, 300, 1, 0, '[]', ?, ?, '[]', 0, 0, 0, 0, ?, ?)
+      active_gold_boost, active_xp_boost, relics,
+      shop_cycle_id, shop_slots, tutorial_completed, created_at
+    ) VALUES (?, ?, ?, 1, 0, 300, 1, 0, '[]', ?, ?, '[]', 0, 0, 0, 0, ?, ?, ?, 0, ?)
   `);
   stmt.run(
     id,
@@ -150,9 +267,11 @@ export function createPlayer(nickname = '수호자'): PlayerProfile {
     starter,
     starter,
     JSON.stringify(DEFAULT_RELICS),
-    new Date().toISOString()
+    cycleId,
+    JSON.stringify(initialSlots),
+    new Date(nowMs).toISOString()
   );
-  return getPlayer(id)!;
+  return getPlayer(id, nowMs)!;
 }
 
 export function getOrCreatePlayer(playerId?: string): PlayerProfile {
@@ -175,31 +294,54 @@ export function updateNickname(playerId: string, nickname: string): PlayerProfil
   return getPlayer(playerId)!;
 }
 
-export function buyTrapFromShop(playerId: string, trapId: string): PlayerProfile {
+export function completeTutorial(playerId: string): PlayerProfile {
   const profile = getPlayer(playerId);
   if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  db.prepare('UPDATE players SET tutorial_completed = 1 WHERE id = ?').run(playerId);
+  return getPlayer(playerId)!;
+}
+
+export function buyTrapFromShop(
+  playerId: string,
+  trapId: string,
+  nowMs = Date.now()
+): PlayerProfile {
+  const profile = getPlayer(playerId, nowMs);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
   const trap = TRAP_MAP[trapId];
-  if (!trap || trap.unlockSource !== 'shop' || !trap.shopPrice) {
+  if (!trap) {
     throw new Error('상점에서 구매할 수 없는 유닛입니다.');
   }
-  if (profile.unlockedTrapIds.includes(trapId)) {
-    throw new Error('이미 보유한 유닛입니다.');
+
+  const slotIdx = profile.shop.slots.findIndex((s) => s.trapId === trapId);
+  if (slotIdx === -1) {
+    throw new Error('현재 상점에 진열된 유닛이 아닙니다. 다음 재입고를 기다려주세요.');
   }
-  if (profile.lobbyGold < trap.shopPrice) {
+  const slot = profile.shop.slots[slotIdx];
+  if (slot.sold || profile.unlockedTrapIds.includes(trapId)) {
+    throw new Error('이미 구매하거나 보유한 유닛입니다.');
+  }
+  if (profile.lobbyGold < slot.price) {
     throw new Error('로비 골드가 부족합니다.');
   }
+
+  const nextSlots = profile.shop.slots.map((s, i) => (i === slotIdx ? { ...s, sold: true } : s));
   const nextUnlocked = [...profile.unlockedTrapIds, trapId];
   const nextDeck =
-    profile.deckTrapIds.length < 6 ? [...profile.deckTrapIds, trapId] : profile.deckTrapIds;
+    profile.deckTrapIds.length < MAX_DECK_SIZE
+      ? [...profile.deckTrapIds, trapId]
+      : profile.deckTrapIds;
+
   db.prepare(
-    'UPDATE players SET lobby_gold = ?, unlocked_traps = ?, deck_traps = ? WHERE id = ?'
+    'UPDATE players SET lobby_gold = ?, unlocked_traps = ?, deck_traps = ?, shop_slots = ? WHERE id = ?'
   ).run(
-    profile.lobbyGold - trap.shopPrice,
+    profile.lobbyGold - slot.price,
     JSON.stringify(nextUnlocked),
     JSON.stringify(nextDeck),
+    JSON.stringify(nextSlots),
     playerId
   );
-  return getPlayer(playerId)!;
+  return getPlayer(playerId, nowMs)!;
 }
 
 export function updateDeck(playerId: string, deckTrapIds: string[]): PlayerProfile {
@@ -208,8 +350,8 @@ export function updateDeck(playerId: string, deckTrapIds: string[]): PlayerProfi
   const unique = Array.from(new Set(deckTrapIds)).filter((id) =>
     profile.unlockedTrapIds.includes(id)
   );
-  if (unique.length < 1 || unique.length > 6) {
-    throw new Error('덱은 1개 이상 최대 6개까지 편성할 수 있습니다.');
+  if (unique.length < 1 || unique.length > MAX_DECK_SIZE) {
+    throw new Error(`덱은 1개 이상 최대 ${MAX_DECK_SIZE}개까지 편성할 수 있습니다.`);
   }
   db.prepare('UPDATE players SET deck_traps = ? WHERE id = ?').run(
     JSON.stringify(unique),
@@ -230,7 +372,7 @@ export function claimLevelReward(playerId: string, level: number): PlayerProfile
   const nextUnlocked = Array.from(new Set([...profile.unlockedTrapIds, reward.trapId]));
   const nextClaimed = [...profile.claimedLevelRewards, level];
   const nextDeck =
-    profile.deckTrapIds.length < 6 && !profile.deckTrapIds.includes(reward.trapId)
+    profile.deckTrapIds.length < MAX_DECK_SIZE && !profile.deckTrapIds.includes(reward.trapId)
       ? [...profile.deckTrapIds, reward.trapId]
       : profile.deckTrapIds;
   db.prepare(
@@ -277,7 +419,7 @@ export function useGachaTicket(
     ? profile.unlockedTrapIds
     : [...profile.unlockedTrapIds, picked.id];
   const nextDeck =
-    !isDuplicate && profile.deckTrapIds.length < 6
+    !isDuplicate && profile.deckTrapIds.length < MAX_DECK_SIZE
       ? [...profile.deckTrapIds, picked.id]
       : profile.deckTrapIds;
 

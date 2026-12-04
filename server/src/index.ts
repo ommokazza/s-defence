@@ -51,7 +51,7 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`S-Defence server listening on http://${HOST}:${PORT}`);
+  console.log(`한국인이 만든 디펜스 server listening on http://${HOST}:${PORT}`);
   if (fs.existsSync(clientDistDir)) {
     console.log(`Serving static client from ${clientDistDir}`);
   }

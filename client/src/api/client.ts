@@ -51,6 +51,14 @@ export function buyTrap(playerId: string, trapId: string): Promise<PlayerProfile
   return postJson<PlayerProfile>('/api/shop/buy', { playerId, trapId });
 }
 
+export function refreshShop(playerId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/shop/refresh', { playerId });
+}
+
+export function completeTutorial(playerId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/profile/tutorial-complete', { playerId });
+}
+
 export function updateDeck(playerId: string, deckTrapIds: string[]): Promise<PlayerProfile> {
   return postJson<PlayerProfile>('/api/deck/update', { playerId, deckTrapIds });
 }

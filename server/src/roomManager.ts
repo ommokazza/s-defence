@@ -146,6 +146,12 @@ export class RoomManager {
         case 'sell_trap':
           room.engine.sellTrap(msg.playerId, msg.placedId);
           break;
+        case 'set_trap_target':
+          room.engine.setTrapTargetMode(msg.playerId, msg.placedId, msg.targetMode);
+          break;
+        case 'call_next_wave':
+          room.engine.callNextWave(msg.playerId);
+          break;
         case 'expand_trap_limit':
           room.engine.expandTrapLimit(msg.playerId);
           break;

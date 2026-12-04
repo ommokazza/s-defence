@@ -4,9 +4,11 @@ import {
   activatePotion,
   buyTrapFromShop,
   claimLevelReward,
+  completeTutorial,
   getOrCreatePlayer,
   getPlayerBySyncCode,
   redeemPromoCode,
+  refreshShopForPlayer,
   updateDeck,
   updateNickname,
   useGachaTicket,
@@ -51,6 +53,24 @@ apiRouter.post('/shop/buy', (req, res) => {
   try {
     const { playerId, trapId } = req.body as { playerId: string; trapId: string };
     res.json(buyTrapFromShop(playerId, trapId));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/shop/refresh', (req, res) => {
+  try {
+    const { playerId } = req.body as { playerId: string };
+    res.json(refreshShopForPlayer(playerId));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/profile/tutorial-complete', (req, res) => {
+  try {
+    const { playerId } = req.body as { playerId: string };
+    res.json(completeTutorial(playerId));
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

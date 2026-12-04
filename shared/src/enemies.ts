@@ -13,6 +13,7 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#E2E8F0',
     radius: 0.3,
+    traits: ['swarm'],
   },
   {
     id: 'zombie',
@@ -26,6 +27,8 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#65A30D',
     radius: 0.34,
+    traits: ['regen'],
+    regenPerSec: 0.015,
   },
   {
     id: 'ghoul',
@@ -39,6 +42,7 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#9F1239',
     radius: 0.28,
+    traits: ['fast'],
   },
   {
     id: 'apprentice_witch',
@@ -52,6 +56,8 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#9333EA',
     radius: 0.32,
+    traits: ['shielded'],
+    magicResist: 0.3,
   },
   {
     id: 'pumpkin_wraith',
@@ -65,6 +71,8 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#EA580C',
     radius: 0.35,
+    traits: ['regen'],
+    regenPerSec: 0.018,
   },
   {
     id: 'bone_knight',
@@ -78,6 +86,8 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#94A3B8',
     radius: 0.37,
+    traits: ['armored'],
+    armor: 0.38,
   },
   {
     id: 'curse_warlock',
@@ -91,6 +101,8 @@ export const ENEMIES: EnemyDefinition[] = [
     isBoss: false,
     color: '#6D28D9',
     radius: 0.35,
+    traits: ['shielded'],
+    magicResist: 0.35,
   },
 
   // === 중간 보스 (5, 15, 25, 35, 45 웨이브) ===
@@ -99,7 +111,7 @@ export const ENEMIES: EnemyDefinition[] = [
     name: '거대 호박 골렘',
     style: 'boss_mid',
     baseHp: 1100,
-    speed: 1.15,
+    speed: 0.78,
     rewardGold: 120,
     towerDamage: 24,
     attackCooldown: 1.5,
@@ -107,13 +119,16 @@ export const ENEMIES: EnemyDefinition[] = [
     bossTier: 'mid',
     color: '#F97316',
     radius: 0.45,
+    traits: ['armored', 'regen'],
+    armor: 0.25,
+    regenPerSec: 0.01,
   },
   {
     id: 'mid_boss_necromancer',
     name: '강령술사 말라카이',
     style: 'boss_mid',
     baseHp: 1300,
-    speed: 1.3,
+    speed: 0.85,
     rewardGold: 140,
     towerDamage: 26,
     attackCooldown: 1.4,
@@ -121,6 +136,8 @@ export const ENEMIES: EnemyDefinition[] = [
     bossTier: 'mid',
     color: '#7E22CE',
     radius: 0.44,
+    traits: ['shielded'],
+    magicResist: 0.25,
   },
 
   // === 큰 보스 (10, 20, 30, 40 웨이브) ===
@@ -129,7 +146,7 @@ export const ENEMIES: EnemyDefinition[] = [
     name: '리치 로드',
     style: 'boss_major',
     baseHp: 2600,
-    speed: 1.1,
+    speed: 0.72,
     rewardGold: 240,
     towerDamage: 34,
     attackCooldown: 1.5,
@@ -137,13 +154,16 @@ export const ENEMIES: EnemyDefinition[] = [
     bossTier: 'major',
     color: '#0EA5E9',
     radius: 0.5,
+    traits: ['armored', 'shielded'],
+    armor: 0.2,
+    magicResist: 0.2,
   },
   {
     id: 'boss_morgana',
     name: '대마녀 모르가나',
     style: 'boss_major',
     baseHp: 3000,
-    speed: 1.25,
+    speed: 0.8,
     rewardGold: 280,
     towerDamage: 36,
     attackCooldown: 1.4,
@@ -151,6 +171,9 @@ export const ENEMIES: EnemyDefinition[] = [
     bossTier: 'major',
     color: '#C026D3',
     radius: 0.5,
+    traits: ['shielded', 'regen'],
+    magicResist: 0.25,
+    regenPerSec: 0.01,
   },
 
   // === 50 웨이브 최종 보스 ===
@@ -159,7 +182,7 @@ export const ENEMIES: EnemyDefinition[] = [
     name: '심연의 마녀 여왕 릴리스',
     style: 'boss_final',
     baseHp: 25000,
-    speed: 0.9,
+    speed: 0.55,
     rewardGold: 900,
     towerDamage: 45,
     attackCooldown: 1.6,
@@ -167,6 +190,10 @@ export const ENEMIES: EnemyDefinition[] = [
     bossTier: 'final',
     color: '#EC4899',
     radius: 0.58,
+    traits: ['armored', 'shielded', 'regen'],
+    armor: 0.25,
+    magicResist: 0.25,
+    regenPerSec: 0.008,
   },
 ];
 

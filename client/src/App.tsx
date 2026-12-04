@@ -3,6 +3,7 @@ import {
   ClientWsMessage,
   GameSnapshot,
   LEVEL_REWARDS,
+  MAX_DECK_SIZE,
   PlayerProfile,
   ServerWsMessage,
   StageDefinition,
@@ -22,10 +23,11 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { getBaseUrl, initProfile } from './api/client';
+import { completeTutorial, getBaseUrl, initProfile } from './api/client';
 import { LobbyModals, ModalTab } from './components/LobbyModals';
 import { CustomStageEditor } from './components/CustomStageEditor';
 import { GameView } from './components/GameView';
+import { TutorialOverlay } from './components/TutorialOverlay';
 import { sound } from './game/sound';
 
 export function App() {
@@ -39,6 +41,8 @@ export function App() {
   const [joinCode, setJoinCode] = useState('');
   const [modalTab, setModalTab] = useState<ModalTab>(null);
   const [customEditorOpen, setCustomEditorOpen] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
+  const tutorialCheckedRef = useRef(false);
 
   // Active game WebSocket & Snapshot
   const wsRef = useRef<WebSocket | null>(null);
@@ -48,10 +52,28 @@ export function App() {
     try {
       const p = await initProfile();
       setProfile(p);
+      if (!tutorialCheckedRef.current) {
+        tutorialCheckedRef.current = true;
+        if (!p.tutorialCompleted) {
+          setShowTutorial(true);
+        }
+      }
     } catch (e) {
       setErrorMsg((e as Error).message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCloseTutorial = async () => {
+    setShowTutorial(false);
+    if (profile && !profile.tutorialCompleted) {
+      try {
+        const updated = await completeTutorial(profile.id);
+        setProfile(updated);
+      } catch (e) {
+        setErrorMsg((e as Error).message);
+      }
     }
   };
 
@@ -152,6 +174,13 @@ export function App() {
             sendWs({ type: 'sell_trap', playerId: profile.id, placedId });
             sound.playSell();
           }}
+          onSetTrapTarget={(placedId, targetMode) => {
+            sendWs({ type: 'set_trap_target', playerId: profile.id, placedId, targetMode });
+          }}
+          onCallNextWave={() => {
+            sendWs({ type: 'call_next_wave', playerId: profile.id });
+            sound.playUpgrade();
+          }}
           onExpandLimit={() => {
             sendWs({ type: 'expand_trap_limit', playerId: profile.id });
             sound.playUpgrade();
@@ -234,7 +263,7 @@ export function App() {
             언데드 & 마녀 함정 디펜스
           </div>
           <h1 className="bg-gradient-to-r from-amber-300 via-rose-300 to-purple-300 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
-            S-DEFENCE
+            한국인이 만든 디펜스
           </h1>
           <p className="mt-2 text-sm text-slate-400">
             함정만으로 적을 막아내고 7단계 재질 업그레이드와 보스 전리품으로 성장하세요.
@@ -352,7 +381,7 @@ export function App() {
             className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-sky-500/40 hover:bg-slate-800"
           >
             <Layers className="h-5 w-5 text-sky-400" />
-            덱 편성 ({profile.deckTrapIds.length}/6)
+            덱 편성 ({profile.deckTrapIds.length}/{MAX_DECK_SIZE})
           </button>
           <button
             onClick={() => setModalTab('rewards')}
@@ -388,6 +417,13 @@ export function App() {
         profile={profile}
         onClose={() => setModalTab(null)}
         onProfileUpdate={setProfile}
+        onOpenTutorial={() => setShowTutorial(true)}
+      />
+
+      <TutorialOverlay
+        open={showTutorial}
+        onFinish={handleCloseTutorial}
+        onSkip={handleCloseTutorial}
       />
 
       <CustomStageEditor

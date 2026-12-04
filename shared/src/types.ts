@@ -1,10 +1,31 @@
-export type TrapCategory = 'ranged' | 'melee' | 'slash' | 'economy' | 'support';
+export const MAX_DECK_SIZE = 7;
+
+export type TrapCategory =
+  | 'ranged'
+  | 'melee'
+  | 'slash'
+  | 'sniper'
+  | 'chain'
+  | 'debuff'
+  | 'economy'
+  | 'support';
+
 export type PlacementRule = 'ground' | 'path';
 export type DamageElement = 'physical' | 'poison' | 'frost' | 'fire';
 export type MaterialTier = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type UnlockSource = 'starter' | 'shop' | 'level' | 'gacha';
-export type UnitGrade = 'common' | 'rare' | 'epic' | 'legendary';
+export type UnitGrade =
+  | 'common'
+  | 'uncommon'
+  | 'rare'
+  | 'epic'
+  | 'legendary'
+  | 'mythic'
+  | 'ancient'
+  | 'transcendent';
 export type GachaTicketType = 'normal' | 'lucky';
+export type TrapTargetMode = 'first' | 'strong' | 'weak' | 'fast';
+export type EnemyTrait = 'armored' | 'fast' | 'regen' | 'shielded' | 'swarm';
 
 export interface MaterialInfo {
   tier: MaterialTier;
@@ -23,6 +44,62 @@ export interface SupportBuffSpec {
   economyPct?: number;  // e.g. 0.25 = +25% economy gold output
 }
 
+export interface DebuffSpec {
+  vulnPct?: number;   // extra damage taken by enemy (e.g. 0.25 = +25%)
+  slowPct?: number;   // extra move slow (e.g. 0.2 = 20% slow)
+  antiHeal?: boolean; // reduces enemy regen by 70%
+  duration: number;   // seconds
+}
+
+export type TrapShape =
+  | 'crossbow'
+  | 'hunter_bow'
+  | 'brazier'
+  | 'frost_spire'
+  | 'poison_sprayer'
+  | 'soul_cannon'
+  | 'hell_obelisk'
+  | 'meteor_altar'
+  | 'ancient_cannon'
+  | 'starlight_prism'
+  | 'spikes'
+  | 'barbed_wire'
+  | 'sawblade'
+  | 'bear_trap'
+  | 'poison_swamp'
+  | 'lava_plate'
+  | 'abyss_maw'
+  | 'ancient_mine'
+  | 'iron_blade'
+  | 'twin_dagger'
+  | 'frost_greatsword'
+  | 'flame_katana'
+  | 'abyss_scythe'
+  | 'celestial_blade'
+  | 'longbow_post'
+  | 'rail_ballista'
+  | 'void_sniper'
+  | 'spark_coil'
+  | 'storm_pylon'
+  | 'thunder_emperor'
+  | 'ancient_arc'
+  | 'cursed_totem'
+  | 'plague_censer'
+  | 'eclipse_monolith'
+  | 'farm'
+  | 'herb_garden'
+  | 'ranch'
+  | 'bank'
+  | 'royal_mint'
+  | 'philosopher_vault'
+  | 'ancient_treasury'
+  | 'war_drum'
+  | 'scout_banner'
+  | 'anvil'
+  | 'abundance_altar'
+  | 'lighthouse'
+  | 'divine_sanctuary';
+
 export interface TrapDefinition {
   id: string;
   name: string;
@@ -34,6 +111,12 @@ export interface TrapDefinition {
   isAoe: boolean;
   aoeRadius?: number; // in grid tiles
   slashArcRad?: number; // fan sweep angle in radians for slash traps
+  armorPierce?: boolean; // ignores enemy armor (sniper)
+  critChance?: number; // 0..1
+  critMultiplier?: number; // e.g. 2.0
+  chainCount?: number; // extra chain hops for chain traps
+  chainRange?: number; // search radius per hop in grid tiles
+  debuffSpec?: DebuffSpec;
   cost: number;
   baseDamage: number;
   baseCooldown: number; // seconds
@@ -45,29 +128,7 @@ export interface TrapDefinition {
   shopPrice?: number;
   unlockLevel?: number;
   description: string;
-  shape:
-    | 'crossbow'
-    | 'brazier'
-    | 'frost_spire'
-    | 'poison_sprayer'
-    | 'soul_cannon'
-    | 'hell_obelisk'
-    | 'spikes'
-    | 'sawblade'
-    | 'bear_trap'
-    | 'poison_swamp'
-    | 'lava_plate'
-    | 'farm'
-    | 'ranch'
-    | 'bank'
-    | 'war_drum'
-    | 'anvil'
-    | 'abundance_altar'
-    | 'lighthouse'
-    | 'iron_blade'
-    | 'frost_greatsword'
-    | 'flame_katana'
-    | 'abyss_scythe';
+  shape: TrapShape;
 }
 
 export type EnemyStyle =
@@ -95,6 +156,10 @@ export interface EnemyDefinition {
   bossTier?: 'mid' | 'major' | 'final';
   color: string;
   radius: number; // relative to tile size
+  traits?: EnemyTrait[];
+  armor?: number;       // physical damage reduction (0..0.6)
+  magicResist?: number; // elemental damage reduction (0..0.6)
+  regenPerSec?: number; // maxHp fraction healed per second
 }
 
 export interface GridCoord {
@@ -154,6 +219,18 @@ export interface BossDropItem {
   rarity: 'common' | 'rare' | 'mythic';
 }
 
+export interface ShopSlot {
+  trapId: string;
+  price: number;
+  sold: boolean;
+}
+
+export interface ShopState {
+  cycleId: number;
+  nextRestockAt: number; // epoch ms
+  slots: ShopSlot[];
+}
+
 export interface PlayerProfile {
   id: string;
   syncCode: string;
@@ -168,6 +245,8 @@ export interface PlayerProfile {
   unlockedTrapIds: string[];
   deckTrapIds: string[];
   claimedLevelRewards: number[];
+  tutorialCompleted: boolean;
+  shop: ShopState;
   potions: {
     goldBoostCharges: number;
     xpBoostCharges: number;
@@ -185,6 +264,7 @@ export interface PlacedTrapSnapshot {
   gx: number;
   gy: number;
   materialTier: MaterialTier;
+  targetMode: TrapTargetMode;
   totalDamage: number;
   totalGoldEarned: number;
   effectiveDamage: number;
@@ -208,10 +288,13 @@ export interface EnemySnapshot {
   maxHp: number;
   isBoss: boolean;
   bossTier?: 'mid' | 'major' | 'final';
+  traits: EnemyTrait[];
   poisonRemaining: number;
   frostRemaining: number;
   burnRemaining: number;
   meleeSlowRemaining: number;
+  vulnRemaining: number;
+  antiHealRemaining: number;
   isAttackingTower: boolean;
 }
 
@@ -230,15 +313,32 @@ export interface ProjectileSnapshot {
 
 export interface EffectSnapshot {
   id: string;
-  kind: 'aoe_ring' | 'hit' | 'gold_pop' | 'boss_spawn' | 'tower_hit' | 'slash_arc';
+  kind:
+    | 'aoe_ring'
+    | 'hit'
+    | 'gold_pop'
+    | 'boss_spawn'
+    | 'tower_hit'
+    | 'slash_arc'
+    | 'chain_lightning'
+    | 'synergy_pop';
   x: number;
   y: number;
+  toX?: number;
+  toY?: number;
   radius: number;
   element: DamageElement;
   ttl: number;
   text?: string;
   angle?: number;
   arcSpan?: number;
+}
+
+export interface NextWavePreview {
+  wave: number;
+  enemyNames: string[];
+  traits: EnemyTrait[];
+  isBoss: boolean;
 }
 
 export type TowerUpgradeStat = 'attack' | 'speed' | 'hp';
@@ -282,6 +382,8 @@ export interface GameSnapshot {
   wave: number;
   maxWaves: number;
   wave50ExpandUnlocked: boolean;
+  nextWavePreview?: NextWavePreview;
+  canCallNextWave: boolean;
   towerHp: number;
   towerMaxHp: number;
   towerStats: TowerStatsSnapshot;
@@ -315,6 +417,8 @@ export type ClientWsMessage =
   | { type: 'place_trap'; playerId: string; trapId: string; gx: number; gy: number }
   | { type: 'upgrade_trap'; playerId: string; placedId: string }
   | { type: 'sell_trap'; playerId: string; placedId: string }
+  | { type: 'set_trap_target'; playerId: string; placedId: string; targetMode: TrapTargetMode }
+  | { type: 'call_next_wave'; playerId: string }
   | { type: 'expand_trap_limit'; playerId: string }
   | { type: 'upgrade_tower'; playerId: string; stat: TowerUpgradeStat }
   | { type: 'set_speed'; playerId: string; speed: 1 | 2 };

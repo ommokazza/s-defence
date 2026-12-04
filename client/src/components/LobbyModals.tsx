@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   GACHA_GRADE_ORDER,
   GACHA_RATES,
   GRADE_META,
   LEVEL_REWARDS,
+  MAX_DECK_SIZE,
   PlayerProfile,
   RELIC_LIST,
+  SHOP_GRADE_RATES,
   TRAP_MAP,
-  TRAPS,
 } from '@s-defence/shared';
-import { Check, Gift, Layers, Settings, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Check, Clock, Gift, Layers, Settings, ShoppingBag, Sparkles, X } from 'lucide-react';
 import { TrapBadges } from './TrapBadges';
 import {
   activatePotion,
@@ -17,6 +18,7 @@ import {
   claimLevelReward,
   GachaResponse,
   redeemPromoCode,
+  refreshShop,
   rollGacha,
   syncProfileByCode,
   updateDeck,
@@ -31,6 +33,15 @@ interface LobbyModalsProps {
   profile: PlayerProfile;
   onClose: () => void;
   onProfileUpdate: (p: PlayerProfile) => void;
+  onOpenTutorial?: () => void;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export const LobbyModals: React.FC<LobbyModalsProps> = ({
@@ -38,6 +49,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
   profile,
   onClose,
   onProfileUpdate,
+  onOpenTutorial,
 }) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -47,6 +59,29 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
   const [syncInput, setSyncInput] = useState('');
   const [promoInput, setPromoInput] = useState('');
   const [muted, setMuted] = useState(sound.muted);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const restockRequestedCycleRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (tab !== 'shop') return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'shop') return;
+    if (nowMs >= profile.shop.nextRestockAt && restockRequestedCycleRef.current !== profile.shop.cycleId) {
+      restockRequestedCycleRef.current = profile.shop.cycleId;
+      refreshShop(profile.id)
+        .then((updated) => onProfileUpdate(updated))
+        .catch(() => {
+          restockRequestedCycleRef.current = null;
+        });
+    }
+  }, [tab, nowMs, profile.id, profile.shop.cycleId, profile.shop.nextRestockAt, onProfileUpdate]);
 
   if (!tab) return null;
 
@@ -74,8 +109,8 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
       }
       next = profile.deckTrapIds.filter((id) => id !== trapId);
     } else {
-      if (profile.deckTrapIds.length >= 6) {
-        setMsg('덱은 최대 6개까지 편성할 수 있습니다.');
+      if (profile.deckTrapIds.length >= MAX_DECK_SIZE) {
+        setMsg(`덱은 최대 ${MAX_DECK_SIZE}개까지 편성할 수 있습니다.`);
         return;
       }
       next = [...profile.deckTrapIds, trapId];
@@ -98,7 +133,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
             {tab === 'settings' && <Settings className="h-5 w-5" />}
             <span>
               {tab === 'shop' && '유닛 상점'}
-              {tab === 'deck' && `전투 덱 편성 (${profile.deckTrapIds.length}/6)`}
+              {tab === 'deck' && `전투 덱 편성 (${profile.deckTrapIds.length}/${MAX_DECK_SIZE})`}
               {tab === 'rewards' && '레벨업 보상'}
               {tab === 'inventory' && '뽑기 & 보스 전리품'}
               {tab === 'settings' && '게임 설정 & 계정 연동'}
@@ -125,42 +160,94 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
 
         <div className="flex-1 overflow-y-auto p-5">
           {tab === 'shop' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {TRAPS.filter((t) => t.unlockSource === 'shop').map((trap) => {
-                const owned = profile.unlockedTrapIds.includes(trap.id);
-                return (
-                  <div
-                    key={trap.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/60 p-4"
-                  >
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="font-bold text-white">{trap.name}</span>
-                        <span className="text-xs text-slate-400">배치 비용 {trap.cost}G</span>
-                      </div>
-                      <TrapBadges trap={trap} />
-                      <p className="mt-2 text-xs text-slate-400">{trap.description}</p>
-                    </div>
-                    <button
-                      disabled={owned || busy || profile.lobbyGold < (trap.shopPrice || 0)}
-                      onClick={() =>
-                        wrap(async () => {
-                          const updated = await buyTrap(profile.id, trap.id);
-                          onProfileUpdate(updated);
-                          sound.playUpgrade();
-                        })
-                      }
-                      className={`mt-3 w-full rounded-lg py-2 text-xs font-bold ${
-                        owned
-                          ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:opacity-40'
-                      }`}
-                    >
-                      {owned ? '보유 중' : `구매하기 (${trap.shopPrice} 로비 골드)`}
-                    </button>
+            <div className="space-y-4">
+              {/* 3-hour restock timer banner */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+                <div>
+                  <div className="text-xs font-bold text-amber-300">
+                    3시간마다 전체 재입고 (중복 없는 미보유 유닛 진열)
                   </div>
-                );
-              })}
+                  <div className="text-[11px] text-slate-400">
+                    에픽·전설·신화·고대·초월 유닛은 낮은 확률로 특별 입고됩니다.
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-slate-950/80 px-3 py-1.5 font-mono text-sm font-bold text-amber-200">
+                  <Clock className="h-4 w-4 text-amber-400" />
+                  <span>{formatCountdown(profile.shop.nextRestockAt - nowMs)}</span>
+                </div>
+              </div>
+
+              {/* Shop grade drop rates */}
+              <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
+                <div className="grid min-w-[560px] grid-cols-8 border-b border-slate-800 bg-slate-900/90 px-2.5 py-1 text-[10px] font-bold">
+                  {GACHA_GRADE_ORDER.map((g) => (
+                    <span key={g} className="text-center" style={{ color: GRADE_META[g].color }}>
+                      {GRADE_META[g].label}
+                    </span>
+                  ))}
+                </div>
+                <div className="grid min-w-[560px] grid-cols-8 px-2.5 py-1 text-[11px]">
+                  {GACHA_GRADE_ORDER.map((g) => (
+                    <span key={g} className="text-center font-mono text-slate-300">
+                      {SHOP_GRADE_RATES[g]}%
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {profile.shop.slots.length === 0 ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-6 text-center text-sm font-bold text-emerald-300">
+                  현재 상점에서 구매 가능한 모든 유닛을 보유 중입니다!
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {profile.shop.slots.map((slot) => {
+                    const trap = TRAP_MAP[slot.trapId];
+                    if (!trap) return null;
+                    const owned = slot.sold || profile.unlockedTrapIds.includes(trap.id);
+                    return (
+                      <div
+                        key={slot.trapId}
+                        className="flex flex-col justify-between rounded-xl border bg-slate-950/60 p-4"
+                        style={{ borderColor: `${GRADE_META[trap.grade].color}44` }}
+                      >
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span
+                              className="font-bold"
+                              style={{ color: GRADE_META[trap.grade].color }}
+                            >
+                              {trap.name}
+                            </span>
+                            <span className="text-xs text-slate-400">
+                              배치 {trap.cost}G · 한도 {trap.maxPlaceCount}
+                            </span>
+                          </div>
+                          <TrapBadges trap={trap} />
+                          <p className="mt-2 text-xs text-slate-400">{trap.description}</p>
+                        </div>
+                        <button
+                          disabled={owned || busy || profile.lobbyGold < slot.price}
+                          onClick={() =>
+                            wrap(async () => {
+                              const updated = await buyTrap(profile.id, trap.id);
+                              onProfileUpdate(updated);
+                              sound.playUpgrade();
+                            })
+                          }
+                          className={`mt-3 w-full rounded-lg py-2 text-xs font-bold ${
+                            owned
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:opacity-40'
+                          }`}
+                        >
+                          {owned ? '구매 완료' : `구매하기 (${slot.price.toLocaleString()} 로비 골드)`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -265,26 +352,26 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                   </div>
                 </div>
 
-                {/* Grade probability table */}
-                <div className="mb-4 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/70">
-                  <div className="grid grid-cols-5 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] font-bold text-slate-400">
-                    <span>뽑기권 종류</span>
+                {/* Grade probability table (8 grades) */}
+                <div className="mb-4 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
+                  <div className="grid min-w-[620px] grid-cols-9 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] font-bold text-slate-400">
+                    <span>뽑기권</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center" style={{ color: GRADE_META[g].color }}>
                         {GRADE_META[g].label}
                       </span>
                     ))}
                   </div>
-                  <div className="grid grid-cols-5 border-b border-slate-800/60 px-3 py-1.5 text-xs">
-                    <span className="font-semibold text-fuchsia-300">일반 뽑기권</span>
+                  <div className="grid min-w-[620px] grid-cols-9 border-b border-slate-800/60 px-3 py-1.5 text-xs">
+                    <span className="font-semibold text-fuchsia-300">일반</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center font-mono text-slate-200">
                         {GACHA_RATES.normal[g]}%
                       </span>
                     ))}
                   </div>
-                  <div className="grid grid-cols-5 px-3 py-1.5 text-xs">
-                    <span className="font-semibold text-amber-300">행운 뽑기권</span>
+                  <div className="grid min-w-[620px] grid-cols-9 px-3 py-1.5 text-xs">
+                    <span className="font-semibold text-amber-300">행운</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center font-mono font-bold text-amber-200">
                         {GACHA_RATES.lucky[g]}%
@@ -498,7 +585,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                   <input
                     value={promoInput}
                     onChange={(e) => setPromoInput(e.target.value)}
-                    placeholder="코드를 입력하세요 (예: hello)"
+                    placeholder="코드를 입력하세요"
                     className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
                   />
                   <button
@@ -533,6 +620,21 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                   {muted ? '음소거됨' : '켜짐'}
                 </button>
               </div>
+
+              {onOpenTutorial && (
+                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                  <span>게임 튜토리얼 다시 보기</span>
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onOpenTutorial();
+                    }}
+                    className="rounded-lg bg-sky-500/20 px-4 py-1.5 text-xs font-bold text-sky-300 hover:bg-sky-500/30"
+                  >
+                    튜토리얼 열기
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

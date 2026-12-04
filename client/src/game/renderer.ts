@@ -376,14 +376,44 @@ function drawTrap(
   ctx.save();
   ctx.scale(pulseScale, pulseScale);
 
+  // High-tier grade aura ring (legendary/mythic/ancient/transcendent)
+  if (
+    def.grade === 'mythic' ||
+    def.grade === 'ancient' ||
+    def.grade === 'transcendent'
+  ) {
+    ctx.save();
+    ctx.rotate(timeSec * (def.grade === 'transcendent' ? 1.8 : 1.1));
+    ctx.strokeStyle = gradeColor;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = def.grade === 'transcendent' ? 2.2 : 1.6;
+    ctx.setLineDash(def.grade === 'transcendent' ? [6, 3] : [4, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, tileSize * 0.44, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Pedestal base
   const pad = tileSize * 0.37;
   ctx.fillStyle = fill;
   ctx.strokeStyle = isSelected ? '#FACC15' : trap.ownerIndex === 0 ? gradeColor : '#FB7185';
-  ctx.lineWidth = isSelected ? 3 : def.grade === 'legendary' ? 2.5 : 2;
-  if (def.grade === 'legendary' || def.grade === 'epic') {
+  const isHighGrade =
+    def.grade === 'legendary' ||
+    def.grade === 'mythic' ||
+    def.grade === 'ancient' ||
+    def.grade === 'transcendent';
+  ctx.lineWidth = isSelected ? 3 : isHighGrade ? 2.6 : 2;
+  if (isHighGrade || def.grade === 'epic') {
     ctx.shadowColor = gradeColor;
-    ctx.shadowBlur = def.grade === 'legendary' ? 10 : 5;
+    ctx.shadowBlur =
+      def.grade === 'transcendent'
+        ? 16
+        : def.grade === 'ancient' || def.grade === 'mythic'
+        ? 13
+        : def.grade === 'legendary'
+        ? 10
+        : 5;
   }
   ctx.beginPath();
   if (def.placement === 'path') {
@@ -922,6 +952,209 @@ function drawTrapShape(
       ctx.fill();
       break;
     }
+    case 'hunter_bow':
+    case 'longbow_post': {
+      ctx.strokeStyle = shape === 'longbow_post' ? '#818CF8' : '#4ADE80';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.25, r * 0.95, -Math.PI * 0.82, -Math.PI * 0.18);
+      ctx.stroke();
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.85);
+      ctx.lineTo(0, -r * 1.05);
+      ctx.stroke();
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.2);
+      ctx.lineTo(r * 0.25, -r * 0.75);
+      ctx.lineTo(-r * 0.25, -r * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+    case 'meteor_altar':
+    case 'ancient_cannon': {
+      ctx.fillStyle = shape === 'ancient_cannon' ? '#78350F' : '#7F1D1D';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shape === 'ancient_cannon' ? '#FB923C' : '#F43F5E';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = shape === 'ancient_cannon' ? '#FDBA74' : '#FDE047';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'starlight_prism': {
+      ctx.rotate(timeSec * 1.5);
+      ctx.fillStyle = '#2DD4BF';
+      ctx.shadowColor = '#2DD4BF';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const rad = i % 2 === 0 ? r * 1.15 : r * 0.48;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.stroke();
+      break;
+    }
+    case 'barbed_wire': {
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.85, -r * 0.55);
+      ctx.lineTo(r * 0.85, r * 0.55);
+      ctx.moveTo(-r * 0.85, r * 0.55);
+      ctx.lineTo(r * 0.85, -r * 0.55);
+      ctx.stroke();
+      ctx.fillStyle = '#4ADE80';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'abyss_maw':
+    case 'ancient_mine': {
+      ctx.fillStyle = shape === 'ancient_mine' ? '#9A3412' : '#4C1D95';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shape === 'ancient_mine' ? '#FDBA74' : '#4ADE80';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'twin_dagger':
+    case 'celestial_blade': {
+      const col = shape === 'celestial_blade' ? '#2DD4BF' : '#4ADE80';
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.rotate(dir * 0.45);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 1.15);
+        ctx.lineTo(r * 0.24, r * 0.45);
+        ctx.lineTo(-r * 0.24, r * 0.45);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      break;
+    }
+    case 'rail_ballista':
+    case 'void_sniper': {
+      const col = shape === 'void_sniper' ? '#2DD4BF' : '#A78BFA';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.8, 0);
+      ctx.lineTo(r * 0.8, 0);
+      ctx.moveTo(0, r * 0.85);
+      ctx.lineTo(0, -r * 1.1);
+      ctx.stroke();
+      ctx.strokeStyle = '#F8FAFC';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.2, r * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'spark_coil':
+    case 'storm_pylon':
+    case 'thunder_emperor':
+    case 'ancient_arc': {
+      const col =
+        shape === 'ancient_arc'
+          ? '#FB923C'
+          : shape === 'thunder_emperor'
+          ? '#FACC15'
+          : shape === 'storm_pylon'
+          ? '#38BDF8'
+          : '#22D3EE';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.15, -r * 1.1);
+      ctx.lineTo(-r * 0.4, -r * 0.05);
+      ctx.lineTo(r * 0.2, -r * 0.05);
+      ctx.lineTo(-r * 0.2, r * 1.05);
+      ctx.stroke();
+      break;
+    }
+    case 'cursed_totem':
+    case 'plague_censer':
+    case 'eclipse_monolith': {
+      const col =
+        shape === 'eclipse_monolith'
+          ? '#FB7185'
+          : shape === 'plague_censer'
+          ? '#C084FC'
+          : '#4ADE80';
+      ctx.fillStyle = '#1E1B4B';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'herb_garden':
+    case 'royal_mint':
+    case 'philosopher_vault':
+    case 'ancient_treasury': {
+      const col =
+        shape === 'ancient_treasury'
+          ? '#FB923C'
+          : shape === 'philosopher_vault'
+          ? '#FB7185'
+          : shape === 'royal_mint'
+          ? '#FACC15'
+          : '#4ADE80';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.72, -r * 0.62, r * 1.44, r * 1.24, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.font = `900 ${Math.max(9, Math.round(r * 0.95))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('G', 0, 1);
+      break;
+    }
+    case 'scout_banner':
+    case 'divine_sanctuary': {
+      const col = shape === 'divine_sanctuary' ? '#FB7185' : '#4ADE80';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.1);
+      ctx.lineTo(r * 0.75, 0);
+      ctx.lineTo(0, r * 0.95);
+      ctx.lineTo(-r * 0.75, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
     default: {
       ctx.fillStyle = ELEMENT_COLORS[element];
       ctx.beginPath();
@@ -1174,6 +1407,33 @@ function drawEffect(ctx: CanvasRenderingContext2D, fx: EffectSnapshot, tileSize:
     ctx.beginPath();
     ctx.arc(cx, cy, fx.radius * tileSize * (0.3 + progress * 0.75), 0, Math.PI * 2);
     ctx.stroke();
+  } else if (fx.kind === 'chain_lightning' && fx.toX !== undefined && fx.toY !== undefined) {
+    const tx = (fx.toX + 0.5) * tileSize;
+    const ty = (fx.toY + 0.5) * tileSize;
+    const alpha = Math.max(0, Math.min(1, fx.ttl / 0.28));
+    const mx = (cx + tx) / 2 + (hashString(fx.id) - 0.5) * tileSize * 0.35;
+    const my = (cy + ty) / 2 + (hashString(fx.id + 'y') - 0.5) * tileSize * 0.35;
+    ctx.strokeStyle = color;
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 12;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = Math.max(2.5, tileSize * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(mx, my);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  } else if (fx.kind === 'synergy_pop' && fx.text) {
+    ctx.font = `900 ${Math.max(10, Math.round(tileSize * 0.24))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = color;
+    ctx.shadowColor = '#0F172A';
+    ctx.shadowBlur = 5;
+    ctx.globalAlpha = Math.min(1, fx.ttl * 1.8);
+    ctx.fillText(fx.text, cx, cy - (0.65 - fx.ttl) * tileSize * 0.65);
   } else if (fx.kind === 'tower_hit') {
     const progress = Math.max(0, Math.min(1, 1 - fx.ttl / 0.35));
     const alpha = Math.max(0, 1 - progress);
@@ -1215,6 +1475,15 @@ function drawEnemy(
   ctx.translate(cx, cy);
 
   // Status auras
+  if (enemy.vulnRemaining > 0) {
+    ctx.strokeStyle = '#F472B6';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 2]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   if (enemy.meleeSlowRemaining > 0) {
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = 1.8;
@@ -1304,6 +1573,24 @@ function drawEnemy(
   ctx.fillRect(-hpW / 2, hpY, hpW, hpH);
   ctx.fillStyle = enemy.isBoss ? '#F43F5E' : '#22C55E';
   ctx.fillRect(-hpW / 2, hpY, hpW * Math.max(0, enemy.hp / enemy.maxHp), hpH);
+
+  // Trait indicator dots above HP bar (armored / shielded / regen)
+  if (enemy.traits && enemy.traits.length > 0) {
+    const dotColors: Record<string, string> = {
+      armored: '#94A3B8',
+      shielded: '#A855F7',
+      regen: '#4ADE80',
+      fast: '#FACC15',
+    };
+    const visibleTraits = enemy.traits.filter((t) => dotColors[t]);
+    const startX = -((visibleTraits.length - 1) * 6) / 2;
+    visibleTraits.forEach((tr, idx) => {
+      ctx.fillStyle = dotColors[tr];
+      ctx.beginPath();
+      ctx.arc(startX + idx * 6, hpY - 4, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
 
   ctx.restore();
 }

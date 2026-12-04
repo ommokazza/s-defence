@@ -6,36 +6,88 @@ import {
   UnitGrade,
 } from './types.js';
 
-export const GACHA_GRADE_ORDER: UnitGrade[] = ['common', 'rare', 'epic', 'legendary'];
+export const SHOP_RESTOCK_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
+export const SHOP_SLOT_COUNT = 6;
+
+export const GACHA_GRADE_ORDER: UnitGrade[] = [
+  'common',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+  'mythic',
+  'ancient',
+  'transcendent',
+];
 
 export const GACHA_RATES: Record<GachaTicketType, Record<UnitGrade, number>> = {
-  normal: { common: 55, rare: 30, epic: 12, legendary: 3 },
-  lucky: { common: 10, rare: 35, epic: 38, legendary: 17 },
+  normal: {
+    common: 48,
+    uncommon: 30,
+    rare: 16,
+    epic: 4.4,
+    legendary: 1.1,
+    mythic: 0.32,
+    ancient: 0.13,
+    transcendent: 0.05,
+  },
+  lucky: {
+    common: 18,
+    uncommon: 30,
+    rare: 34,
+    epic: 12.2,
+    legendary: 4.0,
+    mythic: 1.1,
+    ancient: 0.45,
+    transcendent: 0.25,
+  },
+};
+
+export const SHOP_GRADE_RATES: Record<UnitGrade, number> = {
+  common: 45,
+  uncommon: 31,
+  rare: 18,
+  epic: 4.4,
+  legendary: 1.1,
+  mythic: 0.32,
+  ancient: 0.13,
+  transcendent: 0.05,
 };
 
 export const GACHA_DUPLICATE_REFUND: Record<UnitGrade, number> = {
-  common: 80,
-  rare: 140,
-  epic: 220,
-  legendary: 350,
+  common: 60,
+  uncommon: 110,
+  rare: 180,
+  epic: 320,
+  legendary: 600,
+  mythic: 1200,
+  ancient: 1900,
+  transcendent: 2800,
 };
 
-export function rollGachaGrade(ticketType: GachaTicketType, rand = Math.random()): UnitGrade {
-  const rates = GACHA_RATES[ticketType];
+function rollFromTable(rates: Record<UnitGrade, number>, rand: number): UnitGrade {
   let acc = 0;
   const pct = rand * 100;
   for (const grade of GACHA_GRADE_ORDER) {
     acc += rates[grade];
     if (pct < acc) return grade;
   }
-  return 'legendary';
+  return 'transcendent';
+}
+
+export function rollGachaGrade(ticketType: GachaTicketType, rand = Math.random()): UnitGrade {
+  return rollFromTable(GACHA_RATES[ticketType], rand);
+}
+
+export function rollShopGrade(rand = Math.random()): UnitGrade {
+  return rollFromTable(SHOP_GRADE_RATES, rand);
 }
 
 export const RELICS: Record<RelicType, RelicDefinition> = {
   ranged_dmg_pct: {
     type: 'ranged_dmg_pct',
     name: '고대 사수의 인장',
-    description: '모든 원거리 공격형 함정의 공격력이 영구적으로 증가합니다.',
+    description: '모든 원거리·저격·연쇄·약화형 함정의 공격력이 영구적으로 증가합니다.',
     bonusPerStack: 5,
     unit: '%',
   },
@@ -49,7 +101,7 @@ export const RELICS: Record<RelicType, RelicDefinition> = {
   economy_gain_pct: {
     type: 'economy_gain_pct',
     name: '황금빛 풍요의 룬',
-    description: '경제 유닛(농장·목장·은행)의 골드 생산량이 영구적으로 증가합니다.',
+    description: '경제 유닛의 골드 생산량이 영구적으로 증가합니다.',
     bonusPerStack: 5,
     unit: '%',
   },
@@ -80,10 +132,13 @@ export interface LevelRewardDef {
 export const LEVEL_REWARDS: LevelRewardDef[] = [
   { level: 2, trapId: 'frost_spire', title: 'Lv.2 달성 보상: 서리 수정탑 (원거리·냉기)' },
   { level: 3, trapId: 'frost_bear_trap', title: 'Lv.3 달성 보상: 서리 곰덫 (근거리·냉기)' },
-  { level: 4, trapId: 'golden_bank', title: 'Lv.4 달성 보상: 황금 은행 (고급 경제)' },
+  { level: 4, trapId: 'golden_bank', title: 'Lv.4 달성 보상: 황금 은행 (에픽 경제)' },
   { level: 5, trapId: 'soul_cannon', title: 'Lv.5 달성 보상: 영혼 대포 (원거리·광역)' },
   { level: 6, trapId: 'abundance_altar', title: 'Lv.6 달성 보상: 풍요의 제단 (경제 지원형)' },
   { level: 7, trapId: 'flame_katana', title: 'Lv.7 달성 보상: 화염 발도기 (베기·화염)' },
+  { level: 8, trapId: 'rail_ballista', title: 'Lv.8 달성 보상: 마도 발리스타 (저격·방어관통)' },
+  { level: 9, trapId: 'storm_pylon', title: 'Lv.9 달성 보상: 폭풍 첨탑 (연쇄·냉기)' },
+  { level: 10, trapId: 'plague_censer', title: 'Lv.10 달성 보상: 역병 향로 (약화·재생차단)' },
 ];
 
 export function xpNeededForLevel(level: number): number {
@@ -115,7 +170,7 @@ export function rollBossDrop(bossTier: 'mid' | 'major' | 'final'): BossDropItem 
       id: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       kind: 'lucky_gacha_ticket',
       name: `행운 유닛 뽑기권 x${amount}`,
-      description: '영웅·전설 등급 확률이 크게 높은 특별 뽑기권입니다.',
+      description: '에픽 이상 고등급 확률이 크게 높은 특별 뽑기권입니다.',
       amount,
       rarity: 'mythic',
     };
