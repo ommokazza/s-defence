@@ -284,7 +284,7 @@ export function App() {
         <div className="mb-8 text-center">
           <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 px-3 py-1 text-xs font-semibold text-purple-300">
             <ShieldAlert className="h-3.5 w-3.5" />
-            언데드 & 마녀 함정 디펜스
+            언데드 & 마녀 함정 디펜스 · v{__APP_VERSION__} ({__BUILD_HASH__})
           </div>
           <h1 className="bg-gradient-to-r from-amber-300 via-rose-300 to-purple-300 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
             한국인이 만든 디펜스
