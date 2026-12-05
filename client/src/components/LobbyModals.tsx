@@ -4,15 +4,29 @@ import {
   GACHA_RATES,
   getUnitDisplayName,
   GRADE_META,
+  LastGameResult,
   LEVEL_REWARDS,
+  MATERIAL_ITEM_META,
   MAX_DECK_SIZE,
   normalizeUnitProgress,
   PlayerProfile,
+  ProgressionMaterialKey,
   RELIC_LIST,
   SHOP_GRADE_RATES,
   TRAP_MAP,
 } from '@s-defence/shared';
-import { Check, Clock, Gift, Layers, Settings, ShoppingBag, Sparkles, X } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Gift,
+  History,
+  Layers,
+  Settings,
+  ShoppingBag,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react';
 import { TrapBadges } from './TrapBadges';
 import {
   activatePotion,
@@ -28,7 +42,44 @@ import {
 } from '../api/client';
 import { sound } from '../game/sound';
 
-export type ModalTab = 'shop' | 'deck' | 'rewards' | 'inventory' | 'settings' | null;
+export type ModalTab =
+  | 'shop'
+  | 'deck'
+  | 'rewards'
+  | 'inventory'
+  | 'last_result'
+  | 'settings'
+  | null;
+
+const STAGE_KIND_LABEL: Record<LastGameResult['stageKind'], { label: string; cls: string }> = {
+  normal: { label: '일반 스테이지', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/40' },
+  element_dungeon: {
+    label: '속성 던전',
+    cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+  },
+  awakening_dungeon: {
+    label: '깨어난 던전',
+    cls: 'bg-pink-500/20 text-pink-200 border-pink-400/50',
+  },
+  trial_power: { label: '힘의 시련', cls: 'bg-rose-500/20 text-rose-200 border-rose-400/50' },
+  trial_speed: { label: '속도의 시련', cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50' },
+  trial_wisdom: {
+    label: '지식의 시련',
+    cls: 'bg-violet-500/20 text-violet-200 border-violet-400/50',
+  },
+  custom: { label: '사용자 지정', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/40' },
+};
+
+function formatResultTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ko-KR', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 interface LobbyModalsProps {
   tab: ModalTab;
@@ -132,12 +183,14 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
             {tab === 'deck' && <Layers className="h-5 w-5" />}
             {tab === 'rewards' && <Gift className="h-5 w-5" />}
             {tab === 'inventory' && <Sparkles className="h-5 w-5" />}
+            {tab === 'last_result' && <History className="h-5 w-5" />}
             {tab === 'settings' && <Settings className="h-5 w-5" />}
             <span>
               {tab === 'shop' && '유닛 상점'}
               {tab === 'deck' && `전투 덱 편성 (${profile.deckTrapIds.length}/${MAX_DECK_SIZE})`}
               {tab === 'rewards' && '레벨업 보상'}
               {tab === 'inventory' && '뽑기 & 보스 전리품'}
+              {tab === 'last_result' && '마지막 던전·전투 결과'}
               {tab === 'settings' && '게임 설정 & 계정 연동'}
             </span>
           </div>
@@ -525,6 +578,187 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                   })}
                 </div>
               </div>
+            </div>
+          )}
+
+          {tab === 'last_result' && (
+            <div className="space-y-4">
+              {!profile.lastGameResult ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-8 text-center">
+                  <History className="mx-auto mb-2.5 h-8 w-8 text-slate-600" />
+                  <div className="text-sm font-bold text-slate-300">
+                    아직 기록된 전투·던전 결과가 없습니다.
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    스테이지나 던전을 완료(승리 또는 패배)하면 마지막 결과와 획득 보상이 자동으로
+                    저장됩니다.
+                  </p>
+                </div>
+              ) : (
+                (() => {
+                  const res = profile.lastGameResult;
+                  const kindMeta = STAGE_KIND_LABEL[res.stageKind] ?? STAGE_KIND_LABEL.normal;
+                  const matEntries = (
+                    Object.entries(res.materialsEarned || {}) as Array<
+                      [ProgressionMaterialKey, number]
+                    >
+                  ).filter(([, amt]) => amt && amt > 0);
+
+                  return (
+                    <>
+                      {/* Result Banner */}
+                      <div
+                        className={`rounded-xl border p-4 ${
+                          res.victory
+                            ? 'border-amber-400/40 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-slate-950/80'
+                            : 'border-rose-500/40 bg-gradient-to-r from-rose-500/15 via-slate-900/80 to-slate-950/80'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Trophy
+                              className={`h-5 w-5 ${
+                                res.victory ? 'text-amber-400' : 'text-rose-400'
+                              }`}
+                            />
+                            <span
+                              className={`text-lg font-black ${
+                                res.victory ? 'text-amber-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {res.victory ? '클리어 승리!' : '전투 패배'}
+                            </span>
+                          </div>
+                          <span className="text-xs text-slate-400">
+                            {formatResultTime(res.finishedAt)}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-white">{res.stageName}</span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${kindMeta.cls}`}
+                          >
+                            {kindMeta.label}
+                          </span>
+                          <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                            {res.mode === 'coop' ? '2인 협동' : '1인 솔로'}
+                          </span>
+                        </div>
+                        <div className="mt-2 text-xs text-slate-300">
+                          달성 웨이브:{' '}
+                          <strong className="text-emerald-300">
+                            {res.wavesCleared} / {res.maxWaves} Wave
+                          </strong>
+                        </div>
+                      </div>
+
+                      {/* Rewards */}
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                          <div className="mb-2 text-xs font-bold text-slate-400">기본 보상</div>
+                          <div className="space-y-1.5 text-sm">
+                            <div className="flex justify-between">
+                              <span className="text-slate-400">획득 로비 골드</span>
+                              <span className="font-bold text-amber-300">
+                                +{res.lobbyGoldEarned.toLocaleString()} G
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-slate-400">획득 경험치</span>
+                              <span className="font-bold text-sky-300">
+                                +{res.xpEarned.toLocaleString()} XP
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                          <div className="mb-2 text-xs font-bold text-teal-300">획득 성장 재료</div>
+                          {matEntries.length === 0 ? (
+                            <div className="text-xs text-slate-500">획득한 재료가 없습니다.</div>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {matEntries.map(([k, amt]) => {
+                                const meta = MATERIAL_ITEM_META[k];
+                                return (
+                                  <span
+                                    key={k}
+                                    className={`rounded border px-2 py-0.5 text-xs font-bold ${meta.bgClass}`}
+                                  >
+                                    {meta.name} x{amt}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Boss Drops */}
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                        <div className="mb-2 text-xs font-bold text-fuchsia-300">
+                          보스 드랍 아이템 ({res.bossDrops.length})
+                        </div>
+                        {res.bossDrops.length === 0 ? (
+                          <div className="text-xs text-slate-500">보스 드랍 아이템이 없습니다.</div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {res.bossDrops.map((d) => (
+                              <span
+                                key={d.id}
+                                className="rounded-lg border border-fuchsia-500/30 bg-fuchsia-500/10 px-2.5 py-1 text-xs font-semibold text-fuchsia-200"
+                              >
+                                {d.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Trap Contribution Breakdown */}
+                      {res.trapStats && res.trapStats.length > 0 && (
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                          <div className="mb-2 text-xs font-bold text-slate-300">
+                            배치 유닛 활약 기록
+                          </div>
+                          <div className="space-y-1.5">
+                            {res.trapStats.map((st) => {
+                              const def = TRAP_MAP[st.trapId];
+                              return (
+                                <div
+                                  key={st.trapId}
+                                  className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/70 px-3 py-1.5 text-xs"
+                                >
+                                  <span
+                                    className="font-bold"
+                                    style={{
+                                      color: def ? GRADE_META[def.grade].color : '#E2E8F0',
+                                    }}
+                                  >
+                                    {st.displayName}
+                                  </span>
+                                  <div className="flex items-center gap-3 font-mono">
+                                    {st.totalDamage > 0 && (
+                                      <span className="text-rose-300">
+                                        피해 {st.totalDamage.toLocaleString()}
+                                      </span>
+                                    )}
+                                    {st.totalGoldEarned > 0 && (
+                                      <span className="text-amber-300">
+                                        수익 +{st.totalGoldEarned.toLocaleString()}G
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
+              )}
             </div>
           )}
 

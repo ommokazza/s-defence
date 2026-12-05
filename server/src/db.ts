@@ -11,6 +11,7 @@ import {
   getEvolutionRequirement,
   getTranscendenceRequirement,
   getUnitLevelUpCost,
+  LastGameResult,
   LEVEL_REWARDS,
   MATERIAL_ITEM_META,
   MaterialInventory,
@@ -68,6 +69,7 @@ db.exec(`
     tutorial_completed INTEGER NOT NULL DEFAULT 0,
     materials TEXT NOT NULL DEFAULT '{}',
     unit_progress TEXT NOT NULL DEFAULT '{}',
+    last_game_result TEXT DEFAULT NULL,
     created_at TEXT NOT NULL
   );
 `);
@@ -86,6 +88,7 @@ ensureColumn('players', 'shop_slots', "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('players', 'tutorial_completed', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('players', 'materials', "TEXT NOT NULL DEFAULT '{}'");
 ensureColumn('players', 'unit_progress', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('players', 'last_game_result', 'TEXT DEFAULT NULL');
 
 interface PlayerRow {
   id: string;
@@ -110,6 +113,7 @@ interface PlayerRow {
   tutorial_completed: number;
   materials: string;
   unit_progress: string;
+  last_game_result: string | null;
 }
 
 const DEFAULT_RELICS: Record<RelicType, number> = {
@@ -219,6 +223,14 @@ function rowToProfile(row: PlayerRow, nowMs = Date.now()): PlayerProfile {
   for (const [trapId, prog] of Object.entries(rawProgress)) {
     unitProgress[trapId] = normalizeUnitProgress(prog);
   }
+  let lastGameResult: LastGameResult | null = null;
+  if (row.last_game_result) {
+    try {
+      lastGameResult = JSON.parse(row.last_game_result) as LastGameResult;
+    } catch {
+      lastGameResult = null;
+    }
+  }
   const shop = ensureShopSyncedForRow(row, nowMs);
   return {
     id: row.id,
@@ -245,6 +257,7 @@ function rowToProfile(row: PlayerRow, nowMs = Date.now()): PlayerProfile {
     relics: { ...DEFAULT_RELICS, ...parsedRelics },
     materials: { ...DEFAULT_MATERIALS, ...parsedMaterials },
     unitProgress,
+    lastGameResult,
   };
 }
 
@@ -687,7 +700,11 @@ export function applyGameRewards(
   baseLobbyGold: number,
   baseXp: number,
   drops: BossDropItem[],
-  materialsEarned: Partial<MaterialInventory> = {}
+  materialsEarned: Partial<MaterialInventory> = {},
+  lastResultMeta?: Omit<
+    LastGameResult,
+    'lobbyGoldEarned' | 'xpEarned' | 'bossDrops' | 'materialsEarned'
+  >
 ): { profile: PlayerProfile; finalGold: number; finalXp: number } {
   const profile = getPlayer(playerId);
   if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
@@ -727,6 +744,16 @@ export function applyGameRewards(
     }
   }
 
+  const nextLastResult: LastGameResult | null = lastResultMeta
+    ? {
+        ...lastResultMeta,
+        lobbyGoldEarned: finalGold,
+        xpEarned: finalXp,
+        bossDrops: drops,
+        materialsEarned,
+      }
+    : profile.lastGameResult;
+
   db.prepare(`
     UPDATE players SET
       level = ?,
@@ -739,7 +766,8 @@ export function applyGameRewards(
       active_gold_boost = 0,
       active_xp_boost = 0,
       relics = ?,
-      materials = ?
+      materials = ?,
+      last_game_result = ?
     WHERE id = ?
   `).run(
     level,
@@ -751,6 +779,7 @@ export function applyGameRewards(
     xpPotions,
     JSON.stringify(relics),
     JSON.stringify(materials),
+    nextLastResult ? JSON.stringify(nextLastResult) : null,
     playerId
   );
 

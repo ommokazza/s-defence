@@ -180,9 +180,45 @@ export class RoomManager {
     const drops = isCustom ? [] : finalSnap.bossDropsEarned;
     const materialsEarned = isCustom ? {} : room.engine.getMaterialsEarned(victory, wavesCleared);
 
+    const finishedAt = new Date().toISOString();
+    const stageKind = isCustom ? 'custom' : (room.engine.stage.stageKind ?? 'normal');
+
     for (const p of finalSnap.players) {
       try {
-        const res = applyGameRewards(p.playerId, baseGold, baseXp, drops, materialsEarned);
+        const statMap = new Map<
+          string,
+          { trapId: string; displayName: string; totalDamage: number; totalGoldEarned: number }
+        >();
+        for (const t of finalSnap.traps) {
+          if (t.ownerId !== p.playerId) continue;
+          const prev = statMap.get(t.trapId);
+          if (prev) {
+            prev.totalDamage += t.totalDamage;
+            prev.totalGoldEarned += t.totalGoldEarned;
+          } else {
+            statMap.set(t.trapId, {
+              trapId: t.trapId,
+              displayName: t.displayName,
+              totalDamage: t.totalDamage,
+              totalGoldEarned: t.totalGoldEarned,
+            });
+          }
+        }
+        const trapStats = Array.from(statMap.values()).sort(
+          (a, b) => b.totalDamage + b.totalGoldEarned * 10 - (a.totalDamage + a.totalGoldEarned * 10)
+        );
+
+        const res = applyGameRewards(p.playerId, baseGold, baseXp, drops, materialsEarned, {
+          finishedAt,
+          stageId: room.engine.stage.id,
+          stageName: room.engine.stage.name,
+          stageKind,
+          mode: finalSnap.mode,
+          victory,
+          wavesCleared,
+          maxWaves: finalSnap.maxWaves,
+          trapStats,
+        });
         room.finalSummaryByPlayer.set(p.playerId, {
           victory,
           wavesCleared,

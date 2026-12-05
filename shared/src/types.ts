@@ -326,6 +326,29 @@ export interface ShopState {
   slots: ShopSlot[];
 }
 
+export interface LastGameTrapStat {
+  trapId: string;
+  displayName: string;
+  totalDamage: number;
+  totalGoldEarned: number;
+}
+
+export interface LastGameResult {
+  finishedAt: string;
+  stageId: string;
+  stageName: string;
+  stageKind: StageKind | 'custom';
+  mode: 'solo' | 'coop';
+  victory: boolean;
+  wavesCleared: number;
+  maxWaves: number;
+  lobbyGoldEarned: number;
+  xpEarned: number;
+  bossDrops: BossDropItem[];
+  materialsEarned: Partial<MaterialInventory>;
+  trapStats?: LastGameTrapStat[];
+}
+
 export interface PlayerProfile {
   id: string;
   syncCode: string;
@@ -351,6 +374,7 @@ export interface PlayerProfile {
   relics: Record<RelicType, number>;
   materials: MaterialInventory;
   unitProgress: Record<string, UnitProgress>;
+  lastGameResult: LastGameResult | null;
 }
 
 export interface PlacedSkillCooldown {

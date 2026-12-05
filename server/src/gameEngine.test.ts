@@ -19,6 +19,7 @@ import {
   validateCustomStage,
 } from '@s-defence/shared';
 import {
+  applyGameRewards,
   awakenUnit,
   buyTrapFromShop,
   completeTutorial,
@@ -76,6 +77,7 @@ function makeProfile(id: string, extraDeck: string[] = []): PlayerProfile {
     },
     materials: { ...DEFAULT_MATERIALS },
     unitProgress: {},
+    lastGameResult: null,
   };
 }
 
@@ -719,5 +721,49 @@ describe('GameEngine Core Rules', () => {
     const powerTrial = STAGES.find((s) => s.id === 'trial_power')!;
     const powerMats = computeStageClearMaterials(powerTrial, true, 20);
     assert.equal(powerMats.token_power, 2);
+  });
+
+  it('persists last dungeon/stage result in player profile via applyGameRewards', () => {
+    const p = createPlayer('LastResultTester');
+    try {
+      assert.equal(p.lastGameResult, null);
+      const res = applyGameRewards(
+        p.id,
+        320,
+        450,
+        [],
+        { stone_electric: 5, element_enhance_stone: 1 },
+        {
+          finishedAt: '2026-12-05T12:00:00.000Z',
+          stageId: 'dungeon_electric',
+          stageName: '전기 속성 던전: 뇌전의 발전소',
+          stageKind: 'element_dungeon',
+          mode: 'solo',
+          victory: true,
+          wavesCleared: 20,
+          maxWaves: 20,
+          trapStats: [
+            {
+              trapId: 'zeus_throne',
+              displayName: '천둥의 신 제우스',
+              totalDamage: 125000,
+              totalGoldEarned: 0,
+            },
+          ],
+        }
+      );
+
+      assert.ok(res.profile.lastGameResult);
+      assert.equal(res.profile.lastGameResult.stageId, 'dungeon_electric');
+      assert.equal(res.profile.lastGameResult.victory, true);
+      assert.equal(res.profile.lastGameResult.lobbyGoldEarned, 320);
+      assert.equal(res.profile.lastGameResult.materialsEarned.stone_electric, 5);
+      assert.equal(res.profile.lastGameResult.trapStats?.[0].totalDamage, 125000);
+
+      const reloaded = getPlayer(p.id)!;
+      assert.deepEqual(reloaded.lastGameResult, res.profile.lastGameResult);
+    } finally {
+      deletePlayer(p.id);
+    }
   });
 });

@@ -12,6 +12,7 @@ import {
 import {
   Coins,
   Gift,
+  History,
   Layers,
   MapPin,
   Play,
@@ -420,7 +421,7 @@ export function App() {
         </div>
 
         {/* Bottom Menu Bar */}
-        <div className="mt-6 grid w-full max-w-3xl grid-cols-3 gap-2.5 sm:grid-cols-6 sm:gap-3">
+        <div className="mt-6 grid w-full max-w-4xl grid-cols-3 gap-2.5 md:grid-cols-7 sm:gap-3">
           <button
             onClick={() => setModalTab('shop')}
             className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-amber-500/40 hover:bg-slate-800"
@@ -462,8 +463,26 @@ export function App() {
             뽑기·유물
           </button>
           <button
+            onClick={() => setModalTab('last_result')}
+            className="relative flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-teal-400/50 hover:bg-slate-800"
+          >
+            {profile.lastGameResult && (
+              <span
+                className={`absolute top-2 right-2 rounded px-1 py-0.5 text-[9px] font-black ${
+                  profile.lastGameResult.victory
+                    ? 'bg-amber-400/25 text-amber-300'
+                    : 'bg-rose-500/25 text-rose-300'
+                }`}
+              >
+                {profile.lastGameResult.victory ? '승' : '패'}
+              </span>
+            )}
+            <History className="h-5 w-5 text-teal-300" />
+            마지막 결과
+          </button>
+          <button
             onClick={() => setModalTab('settings')}
-            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-slate-500 hover:bg-slate-800"
+            className="col-span-3 flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-slate-500 hover:bg-slate-800 md:col-span-1"
           >
             <Settings className="h-5 w-5 text-slate-400" />
             설정
