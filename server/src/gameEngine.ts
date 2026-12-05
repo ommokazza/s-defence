@@ -1,29 +1,43 @@
 import {
+  AWAKENED_ELEMENT_META,
   BossDropItem,
   buildPathTileSet,
+  computeStageClearMaterials,
   DamageElement,
   DebuffSpec,
+  DEFAULT_UNIT_PROGRESS,
   ENEMY_MAP,
   EnemyTrait,
   GamePlayerState,
   GameSnapshot,
+  getUnitDisplayName,
+  getUnitSkills,
+  getUnitStatMultipliers,
   getUpgradeCost,
   getWavePlan,
+  MaterialInventory,
   MATERIALS,
   MaterialTier,
   NextWavePreview,
+  normalizeUnitProgress,
+  PlacedSkillCooldown,
   PlacedTrapSnapshot,
   PlayerProfile,
+  ProgressionMaterialKey,
   RELICS,
   RelicType,
   rollBossDrop,
+  rollBossTranscendenceStone,
   STAGE_MAP,
   StageDefinition,
   SupportBuffSpec,
   TowerStatsSnapshot,
   TowerUpgradeStat,
   TRAP_MAP,
+  TrapDefinition,
   TrapTargetMode,
+  UnitProgress,
+  UnitSkillDef,
   validateCustomStage,
 } from '@s-defence/shared';
 
@@ -42,6 +56,7 @@ interface InternalTrap {
   cooldownTimer: number;
   incomeTimer: number;
   lastFireAt: number;
+  skillTimers: Record<1 | 2 | 3, number>;
 }
 
 interface InternalEnemy {
@@ -71,6 +86,9 @@ interface InternalEnemy {
   frostRemaining: number;
   burnRemaining: number;
   burnDps: number;
+  shockRemaining: number;
+  shockDps: number;
+  stunRemaining: number;
   meleeSlowRemaining: number;
   vulnRemaining: number;
   vulnPct: number;
@@ -98,6 +116,7 @@ interface InternalProjectile {
   armorPierce?: boolean;
   isCrit?: boolean;
   debuffSpec?: DebuffSpec;
+  awakened?: boolean;
   progress: number;
 }
 
@@ -111,7 +130,9 @@ interface InternalEffect {
     | 'tower_hit'
     | 'slash_arc'
     | 'chain_lightning'
-    | 'synergy_pop';
+    | 'synergy_pop'
+    | 'skill_cast'
+    | 'ultimate_cast';
   x: number;
   y: number;
   toX?: number;
@@ -122,6 +143,7 @@ interface InternalEffect {
   text?: string;
   angle?: number;
   arcSpan?: number;
+  awakened?: boolean;
 }
 
 interface SpawnQueueItem {
@@ -153,12 +175,14 @@ export class GameEngine {
 
   public players: GamePlayerState[] = [];
   private playerRelics: Record<string, Record<RelicType, number>> = {};
+  private playerUnitProgress: Record<string, Record<string, UnitProgress>> = {};
   private traps: InternalTrap[] = [];
   private enemies: InternalEnemy[] = [];
   private projectiles: InternalProjectile[] = [];
   private effects: InternalEffect[] = [];
   private spawnQueue: SpawnQueueItem[] = [];
   private bossDropsEarned: BossDropItem[] = [];
+  private bossMaterialsEarned: Partial<MaterialInventory> = {};
 
   private passiveGoldTimer = 0;
   private spawnTimer = 0;
@@ -194,6 +218,21 @@ export class GameEngine {
     return `${prefix}_${this.nextIdCounter++}`;
   }
 
+  private getTrapProgress(playerId: string, trapId: string): UnitProgress {
+    return this.playerUnitProgress[playerId]?.[trapId] ?? DEFAULT_UNIT_PROGRESS;
+  }
+
+  private buildMaxPlaceMap(playerId: string, deckIds: string[], extraPurchased: number): Record<string, number> {
+    const map: Record<string, number> = {};
+    for (const id of deckIds) {
+      const def = TRAP_MAP[id];
+      if (!def) continue;
+      const prog = this.getTrapProgress(playerId, id);
+      map[id] = def.maxPlaceCount + (prog.awakened ? 1 : 0) + extraPurchased;
+    }
+    return map;
+  }
+
   public addPlayer(profile: PlayerProfile): GamePlayerState {
     const existing = this.players.find((p) => p.playerId === profile.id);
     if (existing) return existing;
@@ -202,6 +241,13 @@ export class GameEngine {
     }
     const idx = this.players.length as 0 | 1;
     const bonusGold = (profile.relics.start_gold_flat || 0) * RELICS.start_gold_flat.bonusPerStack;
+    const progMap: Record<string, UnitProgress> = {};
+    for (const [tid, p] of Object.entries(profile.unitProgress || {})) {
+      progMap[tid] = normalizeUnitProgress(p);
+    }
+    this.playerUnitProgress[profile.id] = progMap;
+    this.playerRelics[profile.id] = { ...profile.relics };
+
     const state: GamePlayerState = {
       playerId: profile.id,
       nickname: profile.nickname,
@@ -210,12 +256,12 @@ export class GameEngine {
       trapCount: 0,
       trapLimit: this.stage.baseTrapLimit,
       placedCountByTrap: {},
+      maxPlaceByTrap: this.buildMaxPlaceMap(profile.id, profile.deckTrapIds, 0),
       extraLimitPurchased: 0,
       deckTrapIds: [...profile.deckTrapIds],
       ready: true,
     };
     this.players.push(state);
-    this.playerRelics[profile.id] = { ...profile.relics };
     return state;
   }
 
@@ -259,14 +305,18 @@ export class GameEngine {
     if (this.traps.some((t) => t.gx === gx && t.gy === gy)) {
       throw new Error('이미 다른 함정이 설치된 위치입니다.');
     }
+    const prog = this.getTrapProgress(playerId, trapId);
     const currentForTrap = player.placedCountByTrap[trapId] || 0;
-    const maxForTrap = def.maxPlaceCount + player.extraLimitPurchased;
+    const maxForTrap = def.maxPlaceCount + (prog.awakened ? 1 : 0) + player.extraLimitPurchased;
     if (currentForTrap >= maxForTrap) {
-      throw new Error(`${def.name}의 최대 설치 한도(${maxForTrap}개)에 도달했습니다.`);
+      throw new Error(`${getUnitDisplayName(def, prog)}의 최대 설치 한도(${maxForTrap}개)에 도달했습니다.`);
     }
     if (player.gold < def.cost) {
       throw new Error('골드가 부족합니다.');
     }
+
+    const skills = getUnitSkills(def);
+    const mults = getUnitStatMultipliers(prog, def.category);
 
     player.gold -= def.cost;
     player.trapCount += 1;
@@ -286,6 +336,11 @@ export class GameEngine {
       cooldownTimer: 0,
       incomeTimer: def.incomeInterval || 4.0,
       lastFireAt: -10,
+      skillTimers: {
+        1: Number((skills[0].cooldown * mults.skillCooldownMult * 0.45).toFixed(2)),
+        2: Number((skills[1].cooldown * mults.skillCooldownMult * 0.55).toFixed(2)),
+        3: Number((skills[2].cooldown * mults.skillCooldownMult * 0.65).toFixed(2)),
+      },
     });
   }
 
@@ -384,6 +439,11 @@ export class GameEngine {
     player.gold -= this.stage.wave50ExpandCost;
     player.extraLimitPurchased += 1;
     player.trapLimit += 1;
+    player.maxPlaceByTrap = this.buildMaxPlaceMap(
+      playerId,
+      player.deckTrapIds,
+      player.extraLimitPurchased
+    );
   }
 
   public getTowerStats(): TowerStatsSnapshot {
@@ -439,15 +499,18 @@ export class GameEngine {
 
       const dist = Math.hypot(other.gx - trap.gx, other.gy - trap.gy);
       const supportMatMult = MATERIALS[other.materialTier].statMultiplier;
+      const otherProg = this.getTrapProgress(other.ownerId, other.trapId);
+      const otherMults = getUnitStatMultipliers(otherProg, 'support');
       const relicMult =
         1 +
         ((this.playerRelics[other.ownerId]?.support_power_pct || 0) *
           RELICS.support_power_pct.bonusPerStack) /
           100;
-      const effectiveSupportRange = otherDef.baseRange + (other.materialTier - 1) * 0.15;
+      const effectiveSupportRange =
+        otherDef.baseRange + (other.materialTier - 1) * 0.15 + otherMults.rangeBonus;
 
       if (dist <= effectiveSupportRange) {
-        const tierFactor = (1 + (supportMatMult - 1) * 0.28) * relicMult;
+        const tierFactor = (1 + (supportMatMult - 1) * 0.28) * relicMult * otherMults.powerMult;
         if (otherDef.supportBuff.attackPct) {
           total.attackPct = (total.attackPct || 0) + otherDef.supportBuff.attackPct * tierFactor;
         }
@@ -467,6 +530,8 @@ export class GameEngine {
 
   private getEffectiveStats(trap: InternalTrap) {
     const def = TRAP_MAP[trap.trapId];
+    const prog = this.getTrapProgress(trap.ownerId, trap.trapId);
+    const mults = getUnitStatMultipliers(prog, def.category);
     const matMult = MATERIALS[trap.materialTier].statMultiplier;
     const buffs = this.computeAppliedBuffs(trap);
     const relics = this.playerRelics[trap.ownerId] || {};
@@ -487,20 +552,20 @@ export class GameEngine {
       1 + ((relics.economy_gain_pct || 0) * RELICS.economy_gain_pct.bonusPerStack) / 100;
 
     const effectiveDamage = Math.round(
-      def.baseDamage * matMult * (1 + (buffs.attackPct || 0)) * relicDmgMult
+      def.baseDamage * matMult * mults.powerMult * (1 + (buffs.attackPct || 0)) * relicDmgMult
     );
     const effectiveCooldown = Math.max(
-      0.18,
-      def.baseCooldown / (1 + (buffs.speedPct || 0))
+      0.16,
+      def.baseCooldown / ((1 + (buffs.speedPct || 0)) * mults.speedMult)
     );
     const effectiveRange = Number(
       (
-        (def.baseRange + (trap.materialTier - 1) * 0.12) *
+        (def.baseRange + (trap.materialTier - 1) * 0.12 + mults.rangeBonus) *
         (1 + (buffs.rangePct || 0))
       ).toFixed(2)
     );
     const effectiveIncome = def.baseIncome
-      ? Math.round(def.baseIncome * matMult * (1 + (buffs.economyPct || 0)) * relicEcoMult)
+      ? Math.round(def.baseIncome * matMult * mults.powerMult * (1 + (buffs.economyPct || 0)) * relicEcoMult)
       : 0;
 
     return {
@@ -509,13 +574,15 @@ export class GameEngine {
       effectiveRange,
       effectiveIncome,
       appliedBuffs: buffs,
+      progress: prog,
+      mults,
     };
   }
 
   private getNextWavePreview(): NextWavePreview | undefined {
     const nextWave = this.wave + 1;
     if (nextWave > this.maxWaves) return undefined;
-    const plan = getWavePlan(nextWave, Math.max(1, this.players.length));
+    const plan = getWavePlan(nextWave, Math.max(1, this.players.length), this.stage);
     const names = new Set<string>();
     const traits = new Set<EnemyTrait>();
     let isBoss = false;
@@ -539,7 +606,7 @@ export class GameEngine {
     if (this.wave === 50) {
       this.wave50ExpandUnlocked = true;
     }
-    const plan = getWavePlan(this.wave, this.players.length);
+    const plan = getWavePlan(this.wave, this.players.length, this.stage);
     this.spawnQueue = [];
     for (const entry of plan.entries) {
       for (let i = 0; i < entry.count; i++) {
@@ -632,6 +699,7 @@ export class GameEngine {
     if (!def) return;
     const start = this.stage.waypoints[0];
     const maxHp = Math.round(def.baseHp * hpMultiplier);
+    const speedScale = this.stage.enemySpeedScale ?? 1.0;
     this.enemies.push({
       id: this.nextId('mob'),
       defId: def.id,
@@ -642,7 +710,7 @@ export class GameEngine {
       waypointIndex: 1,
       hp: maxHp,
       maxHp,
-      speed: def.speed,
+      speed: def.speed * speedScale,
       rewardGold: def.rewardGold,
       towerDamage: def.towerDamage,
       attackCooldown: def.attackCooldown,
@@ -659,6 +727,9 @@ export class GameEngine {
       frostRemaining: 0,
       burnRemaining: 0,
       burnDps: 0,
+      shockRemaining: 0,
+      shockDps: 0,
+      stunRemaining: 0,
       meleeSlowRemaining: 0,
       vulnRemaining: 0,
       vulnPct: 0,
@@ -684,6 +755,8 @@ export class GameEngine {
     for (const trap of this.traps) {
       const def = TRAP_MAP[trap.trapId];
       const stats = this.getEffectiveStats(trap);
+
+      this.stepTrapSkills(trap, def, stats, dt);
 
       if (def.category === 'economy') {
         trap.incomeTimer -= dt;
@@ -747,6 +820,7 @@ export class GameEngine {
             armorPierce: def.armorPierce,
             isCrit,
             debuffSpec: def.debuffSpec,
+            awakened: stats.progress.awakened,
             progress: 0,
           });
         }
@@ -772,7 +846,9 @@ export class GameEngine {
             hitIds.add(current.id);
             const hopMult = Math.max(0.55, 1 - hop * 0.12);
             const hopDamage = Math.max(1, Math.round(stats.effectiveDamage * hopMult));
-            this.applyDamageToEnemy(current, hopDamage, def.element, trap);
+            this.applyDamageToEnemy(current, hopDamage, def.element, trap, {
+              awakened: stats.progress.awakened,
+            });
             this.effects.push({
               id: this.nextId('fx'),
               kind: 'chain_lightning',
@@ -809,7 +885,9 @@ export class GameEngine {
           trap.lastFireAt = this.elapsedTime;
           const targets = def.isAoe ? inRange : [inRange[0]];
           for (const e of targets) {
-            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap);
+            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap, {
+              awakened: stats.progress.awakened,
+            });
           }
           if (def.isAoe) {
             this.effects.push({
@@ -861,7 +939,9 @@ export class GameEngine {
             return Math.abs(diff) <= halfArc;
           });
           for (const e of targets) {
-            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap);
+            this.applyDamageToEnemy(e, stats.effectiveDamage, def.element, trap, {
+              awakened: stats.progress.awakened,
+            });
             this.effects.push({
               id: this.nextId('fx'),
               kind: 'hit',
@@ -882,10 +962,260 @@ export class GameEngine {
             ttl: 0.32,
             angle: aimAngle,
             arcSpan,
+            awakened: stats.progress.awakened,
           });
         }
       }
     }
+  }
+
+  private stepTrapSkills(
+    trap: InternalTrap,
+    def: TrapDefinition,
+    stats: ReturnType<GameEngine['getEffectiveStats']>,
+    dt: number
+  ): void {
+    const prog = stats.progress;
+    const unlockedSlots: Array<1 | 2 | 3> = [];
+    if (prog.transcendence >= 1) unlockedSlots.push(1);
+    if (prog.transcendence >= 2) unlockedSlots.push(2);
+    if (prog.evolved) unlockedSlots.push(3);
+    if (unlockedSlots.length === 0) return;
+
+    const skills = getUnitSkills(def);
+    for (const slot of unlockedSlots) {
+      trap.skillTimers[slot] = Math.max(0, trap.skillTimers[slot] - dt);
+      if (trap.skillTimers[slot] > 0) continue;
+
+      const skill = skills[slot - 1];
+      const executed = this.executeTrapSkill(trap, def, stats, skill);
+      if (executed) {
+        trap.skillTimers[slot] = Number(
+          (skill.cooldown * stats.mults.skillCooldownMult).toFixed(2)
+        );
+      }
+    }
+  }
+
+  private executeTrapSkill(
+    trap: InternalTrap,
+    def: TrapDefinition,
+    stats: ReturnType<GameEngine['getEffectiveStats']>,
+    skill: UnitSkillDef
+  ): boolean {
+    const prog = stats.progress;
+    const isUlt = skill.slot === 3;
+    const skillDmg = Math.max(
+      1,
+      Math.round(stats.effectiveDamage * (skill.damageMult ?? 2.2) * stats.mults.skillPowerMult)
+    );
+    const radiusBoost = (prog.transcendence >= 3 ? 1.2 : 1) * (prog.awakened ? 1.15 : 1);
+    const aoeRadius = (skill.aoeRadius ?? 2.0) * radiusBoost;
+
+    if (skill.kind === 'gold_surge' || skill.kind === 'ultimate_treasury') {
+      const owner = this.players.find((p) => p.playerId === trap.ownerId);
+      if (!owner) return false;
+      const bonusGold = Math.max(
+        10,
+        Math.round(stats.effectiveIncome * (skill.goldBonus ?? 1.8) * stats.mults.skillPowerMult)
+      );
+      owner.gold += bonusGold;
+      trap.totalGoldEarned += bonusGold;
+      if (skill.towerHeal) {
+        this.towerHp = Math.min(this.towerMaxHp, this.towerHp + skill.towerHeal);
+      }
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: isUlt ? 'ultimate_cast' : 'skill_cast',
+        x: trap.gx,
+        y: trap.gy,
+        radius: isUlt ? 2.0 : 1.2,
+        element: def.element,
+        ttl: isUlt ? 0.8 : 0.55,
+        text: `${skill.name} +${bonusGold}G`,
+        awakened: prog.awakened,
+      });
+      return true;
+    }
+
+    if (skill.kind === 'support_overclock' || skill.kind === 'tower_heal' || skill.kind === 'ultimate_sanctuary') {
+      if (skill.goldBonus) {
+        const owner = this.players.find((p) => p.playerId === trap.ownerId);
+        if (owner) owner.gold += skill.goldBonus;
+      }
+      if (skill.towerHeal) {
+        this.towerHp = Math.min(this.towerMaxHp, this.towerHp + skill.towerHeal);
+      }
+      if (skill.buffBoostPct) {
+        const cdReduce = skill.buffBoostPct;
+        for (const other of this.traps) {
+          if (other.id === trap.id) continue;
+          if (skill.kind === 'ultimate_sanctuary' || Math.hypot(other.gx - trap.gx, other.gy - trap.gy) <= stats.effectiveRange) {
+            other.skillTimers[1] = Math.max(0, other.skillTimers[1] - cdReduce);
+            other.skillTimers[2] = Math.max(0, other.skillTimers[2] - cdReduce);
+            other.skillTimers[3] = Math.max(0, other.skillTimers[3] - cdReduce);
+          }
+        }
+      }
+      if (skill.damageMult) {
+        for (const e of this.enemies) {
+          if (e.hp > 0 && Math.hypot(e.x - trap.gx, e.y - trap.gy) <= stats.effectiveRange) {
+            this.applyDamageToEnemy(e, Math.round(120 * stats.mults.skillPowerMult), 'fire', trap, {
+              awakened: prog.awakened,
+            });
+          }
+        }
+      }
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: isUlt ? 'ultimate_cast' : 'skill_cast',
+        x: trap.gx,
+        y: trap.gy,
+        radius: stats.effectiveRange,
+        element: def.element,
+        ttl: isUlt ? 0.85 : 0.55,
+        text: skill.name,
+        awakened: prog.awakened,
+      });
+      return true;
+    }
+
+    const searchRange = isUlt ? Math.max(stats.effectiveRange, 6.0) : stats.effectiveRange;
+    const primary = this.findTargetInRange(trap.gx, trap.gy, searchRange, trap.targetMode);
+    if (!primary) return false;
+
+    trap.lastFireAt = this.elapsedTime;
+
+    if (skill.kind === 'pierce_shot' || skill.kind === 'ultimate_sniper') {
+      const shotCount = skill.chainCount ?? 1;
+      const targets = this.enemies
+        .filter((e) => e.hp > 0 && Math.hypot(e.x - trap.gx, e.y - trap.gy) <= searchRange)
+        .sort((a, b) => b.hp - a.hp)
+        .slice(0, shotCount);
+      for (const t of targets) {
+        this.applyDamageToEnemy(t, skillDmg, def.element, trap, {
+          armorPierce: true,
+          isCrit: true,
+          awakened: prog.awakened,
+        });
+        this.effects.push({
+          id: this.nextId('fx'),
+          kind: 'chain_lightning',
+          x: trap.gx,
+          y: trap.gy,
+          toX: t.x,
+          toY: t.y,
+          radius: 0.4,
+          element: def.element,
+          ttl: 0.35,
+          awakened: prog.awakened,
+        });
+        if (skill.aoeRadius) {
+          for (const sub of this.enemies) {
+            if (sub.id !== t.id && sub.hp > 0 && Math.hypot(sub.x - t.x, sub.y - t.y) <= skill.aoeRadius) {
+              this.applyDamageToEnemy(sub, Math.round(skillDmg * 0.55), def.element, trap, {
+                awakened: prog.awakened,
+              });
+            }
+          }
+        }
+      }
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: isUlt ? 'ultimate_cast' : 'skill_cast',
+        x: primary.x,
+        y: primary.y,
+        radius: isUlt ? 2.2 : 1.1,
+        element: def.element,
+        ttl: isUlt ? 0.85 : 0.55,
+        text: skill.name,
+        awakened: prog.awakened,
+      });
+      return true;
+    }
+
+    if (skill.kind === 'chain_storm' || skill.kind === 'ultimate_storm') {
+      const maxHits = skill.chainCount ?? 6;
+      const hitIds = new Set<string>();
+      let cur: InternalEnemy | null = primary;
+      let px = trap.gx;
+      let py = trap.gy;
+      for (let i = 0; i < maxHits && cur; i++) {
+        hitIds.add(cur.id);
+        this.applyDamageToEnemy(cur, skillDmg, def.element, trap, {
+          awakened: prog.awakened,
+        });
+        this.effects.push({
+          id: this.nextId('fx'),
+          kind: 'chain_lightning',
+          x: px,
+          y: py,
+          toX: cur.x,
+          toY: cur.y,
+          radius: 0.35,
+          element: def.element,
+          ttl: 0.35,
+          awakened: prog.awakened,
+        });
+        px = cur.x;
+        py = cur.y;
+        cur =
+          this.enemies.find(
+            (cand) =>
+              cand.hp > 0 &&
+              !hitIds.has(cand.id) &&
+              Math.hypot(cand.x - px, cand.y - py) <= 3.6
+          ) ?? null;
+      }
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: isUlt ? 'ultimate_cast' : 'skill_cast',
+        x: trap.gx,
+        y: trap.gy,
+        radius: isUlt ? 2.5 : 1.4,
+        element: def.element,
+        ttl: isUlt ? 0.85 : 0.55,
+        text: skill.name,
+        awakened: prog.awakened,
+      });
+      return true;
+    }
+
+    const centerX =
+      skill.kind === 'whirlwind_slash' || skill.kind === 'ultimate_slash' ? trap.gx : primary.x;
+    const centerY =
+      skill.kind === 'whirlwind_slash' || skill.kind === 'ultimate_slash' ? trap.gy : primary.y;
+    const debuffOverride: DebuffSpec | undefined =
+      skill.kind === 'mass_debuff' || skill.kind === 'ultimate_eclipse'
+        ? {
+            vulnPct: skill.kind === 'ultimate_eclipse' ? 0.65 : 0.35,
+            slowPct: skill.kind === 'ultimate_eclipse' ? 0.35 : 0.22,
+            antiHeal: true,
+            duration: skill.duration ?? 5.5,
+          }
+        : def.debuffSpec;
+
+    for (const e of this.enemies) {
+      if (e.hp > 0 && Math.hypot(e.x - centerX, e.y - centerY) <= aoeRadius) {
+        this.applyDamageToEnemy(e, skillDmg, def.element, trap, {
+          debuffSpec: debuffOverride,
+          awakened: prog.awakened,
+        });
+      }
+    }
+
+    this.effects.push({
+      id: this.nextId('fx'),
+      kind: isUlt ? 'ultimate_cast' : 'skill_cast',
+      x: centerX,
+      y: centerY,
+      radius: aoeRadius,
+      element: def.element,
+      ttl: isUlt ? 0.9 : 0.6,
+      text: skill.name,
+      awakened: prog.awakened,
+    });
+    return true;
   }
 
   private stepTower(dt: number): void {
@@ -970,6 +1300,7 @@ export class GameEngine {
           armorPierce: p.armorPierce,
           isCrit: p.isCrit,
           debuffSpec: p.debuffSpec,
+          awakened: p.awakened,
         };
         if (p.isAoe) {
           const hitList = this.enemies.filter(
@@ -1009,11 +1340,18 @@ export class GameEngine {
     rawDamage: number,
     element: DamageElement,
     sourceTrap?: InternalTrap,
-    options?: { armorPierce?: boolean; isCrit?: boolean; debuffSpec?: DebuffSpec }
+    options?: {
+      armorPierce?: boolean;
+      isCrit?: boolean;
+      debuffSpec?: DebuffSpec;
+      awakened?: boolean;
+      skipSynergyChain?: boolean;
+    }
   ): void {
     if (enemy.hp <= 0) return;
 
-    // Apply debuff first if present
+    const isAwakened = Boolean(options?.awakened);
+
     if (options?.debuffSpec) {
       const spec = options.debuffSpec;
       if (spec.vulnPct) {
@@ -1030,21 +1368,37 @@ export class GameEngine {
     }
 
     let dmg = rawDamage;
-    // Armor (physical resistance unless armorPierce)
     if (element === 'physical' && !options?.armorPierce && enemy.armor > 0) {
-      dmg *= 1 - enemy.armor;
+      const effArmor = isAwakened ? enemy.armor * 0.7 : enemy.armor;
+      dmg *= 1 - effArmor;
     }
-    // Magic/element resistance
     if (element !== 'physical' && enemy.magicResist > 0) {
       dmg *= 1 - enemy.magicResist;
     }
-    // Shatter synergy: Frost + Physical => +25% bonus damage
-    let triggeredShatter = false;
+
+    let synergyText: string | null = null;
+    let synergyElem: DamageElement = element;
     if (element === 'physical' && enemy.frostRemaining > 0) {
-      dmg *= 1.25;
-      triggeredShatter = true;
+      dmg *= isAwakened ? 1.45 : 1.25;
+      synergyText = isAwakened ? '파괴 쇄빙!' : '쇄빙!';
+      synergyElem = 'frost';
     }
-    // Vulnerability debuff
+
+    if (
+      (element === 'electric' && enemy.frostRemaining > 0) ||
+      (element === 'frost' && enemy.shockRemaining > 0)
+    ) {
+      dmg *= 1.3;
+      enemy.stunRemaining = Math.max(enemy.stunRemaining, enemy.isBoss ? 0.15 : 0.35);
+      synergyText = '초전도!';
+      synergyElem = 'electric';
+    }
+
+    const triggerOverload =
+      !options?.skipSynergyChain &&
+      ((element === 'electric' && enemy.burnRemaining > 0) ||
+        (element === 'fire' && enemy.shockRemaining > 0));
+
     if (enemy.vulnRemaining > 0 && enemy.vulnPct > 0) {
       dmg *= 1 + enemy.vulnPct;
     }
@@ -1052,16 +1406,16 @@ export class GameEngine {
     const finalDamage = Math.max(1, Math.round(dmg));
     enemy.hp -= finalDamage;
 
-    if (triggeredShatter) {
+    if (synergyText) {
       this.effects.push({
         id: this.nextId('fx'),
         kind: 'synergy_pop',
         x: enemy.x,
         y: enemy.y - 0.35,
         radius: 0.4,
-        element: 'frost',
+        element: synergyElem,
         ttl: 0.65,
-        text: '쇄빙!',
+        text: synergyText,
       });
     } else if (options?.isCrit) {
       this.effects.push({
@@ -1085,16 +1439,101 @@ export class GameEngine {
     }
 
     if (element === 'poison') {
-      enemy.poisonRemaining = 4.0;
-      enemy.poisonDps = Math.max(enemy.poisonDps, Math.round(finalDamage * 0.45));
+      enemy.poisonRemaining = isAwakened ? 4.5 : 4.0;
+      enemy.poisonDps = Math.max(
+        enemy.poisonDps,
+        Math.round(finalDamage * (isAwakened ? 0.72 : 0.45))
+      );
+      if (isAwakened) {
+        enemy.vulnRemaining = Math.max(enemy.vulnRemaining, 3.0);
+        enemy.vulnPct = Math.max(enemy.vulnPct, 0.15);
+        enemy.antiHealRemaining = Math.max(enemy.antiHealRemaining, 3.0);
+      }
     } else if (element === 'frost') {
-      enemy.frostRemaining = 3.0;
+      enemy.frostRemaining = isAwakened ? 3.5 : 3.0;
+      if (isAwakened && Math.random() < 0.25) {
+        enemy.stunRemaining = Math.max(enemy.stunRemaining, enemy.isBoss ? 0.25 : 0.6);
+      }
     } else if (element === 'fire') {
-      enemy.burnRemaining = 3.0;
-      enemy.burnDps = Math.max(enemy.burnDps, Math.round(finalDamage * 0.55));
+      enemy.burnRemaining = isAwakened ? 3.5 : 3.0;
+      enemy.burnDps = Math.max(
+        enemy.burnDps,
+        Math.round(finalDamage * (isAwakened ? 0.85 : 0.55))
+      );
+    } else if (element === 'electric') {
+      enemy.shockRemaining = isAwakened ? 3.0 : 2.5;
+      enemy.shockDps = Math.max(
+        enemy.shockDps,
+        Math.round(finalDamage * (isAwakened ? 0.65 : 0.4))
+      );
+      if (isAwakened && !options?.skipSynergyChain) {
+        if (Math.random() < 0.3) {
+          enemy.stunRemaining = Math.max(enemy.stunRemaining, enemy.isBoss ? 0.15 : 0.4);
+        }
+        const extraTargets = this.enemies
+          .filter((e) => e.id !== enemy.id && e.hp > 0 && Math.hypot(e.x - enemy.x, e.y - enemy.y) <= 2.2)
+          .slice(0, 2);
+        for (const sub of extraTargets) {
+          this.applyDamageToEnemy(sub, Math.round(rawDamage * 0.45), 'electric', sourceTrap, {
+            skipSynergyChain: true,
+          });
+          this.effects.push({
+            id: this.nextId('fx'),
+            kind: 'chain_lightning',
+            x: enemy.x,
+            y: enemy.y,
+            toX: sub.x,
+            toY: sub.y,
+            radius: 0.25,
+            element: 'electric',
+            ttl: 0.22,
+            awakened: true,
+          });
+        }
+      }
+    }
+
+    if (triggerOverload) {
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: 'synergy_pop',
+        x: enemy.x,
+        y: enemy.y - 0.5,
+        radius: 1.3,
+        element: 'fire',
+        ttl: 0.65,
+        text: '과부하!',
+      });
+      this.effects.push({
+        id: this.nextId('fx'),
+        kind: 'aoe_ring',
+        x: enemy.x,
+        y: enemy.y,
+        radius: 1.3,
+        element: 'electric',
+        ttl: 0.35,
+      });
+      const blastDmg = Math.max(1, Math.round(rawDamage * 0.4));
+      for (const other of this.enemies) {
+        if (other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= 1.3) {
+          this.applyDamageToEnemy(other, blastDmg, 'electric', sourceTrap, {
+            skipSynergyChain: true,
+          });
+        }
+      }
     }
 
     if (enemy.hp <= 0) {
+      if (element === 'fire' && isAwakened && !options?.skipSynergyChain) {
+        const deathBlast = Math.max(1, Math.round(finalDamage * 0.5));
+        for (const other of this.enemies) {
+          if (other.id !== enemy.id && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= 1.35) {
+            this.applyDamageToEnemy(other, deathBlast, 'fire', sourceTrap, {
+              skipSynergyChain: true,
+            });
+          }
+        }
+      }
       this.handleEnemyKilled(enemy);
     }
   }
@@ -1110,15 +1549,35 @@ export class GameEngine {
     if (enemy.isBoss && enemy.bossTier) {
       const drop = rollBossDrop(enemy.bossTier);
       this.bossDropsEarned.push(drop);
-      this.bannerText = `보스 처치 보상 획득: ${drop.name}!`;
+      const stones = rollBossTranscendenceStone(this.stage, enemy.bossTier);
+      if (stones > 0) {
+        this.bossMaterialsEarned.transcendence_stone =
+          (this.bossMaterialsEarned.transcendence_stone || 0) + stones;
+        this.bannerText = `보스 처치! ${drop.name} + 초월석 x${stones} 획득!`;
+      } else {
+        this.bannerText = `보스 처치 보상 획득: ${drop.name}!`;
+      }
       this.bannerTimer = 4.5;
     }
   }
 
+  public getMaterialsEarned(victory: boolean, wavesCleared: number): Partial<MaterialInventory> {
+    const merged: Partial<MaterialInventory> = { ...this.bossMaterialsEarned };
+    const stageMats = computeStageClearMaterials(this.stage, victory, wavesCleared);
+    for (const [k, amt] of Object.entries(stageMats) as Array<[ProgressionMaterialKey, number]>) {
+      if (amt && amt > 0) {
+        merged[k] = (merged[k] || 0) + amt;
+      }
+    }
+    return merged;
+  }
+
   private getEnemyMoveSpeedMult(e: InternalEnemy): number {
+    if (e.stunRemaining > 0) return e.isBoss ? 0.35 : 0;
     let mult = 1.0;
     if (e.frostRemaining > 0) mult *= 0.45;
     if (e.poisonRemaining > 0) mult *= 0.82;
+    if (e.shockRemaining > 0) mult *= 0.82;
     if (e.meleeSlowRemaining > 0) mult *= 0.9;
     if (e.debuffSlowRemaining > 0 && e.debuffSlowPct > 0) {
       mult *= Math.max(0.5, 1 - e.debuffSlowPct);
@@ -1146,6 +1605,8 @@ export class GameEngine {
       if (e.frostRemaining > 0) e.frostRemaining = Math.max(0, e.frostRemaining - dt);
       if (e.poisonRemaining > 0) e.poisonRemaining = Math.max(0, e.poisonRemaining - dt);
       if (e.burnRemaining > 0) e.burnRemaining = Math.max(0, e.burnRemaining - dt);
+      if (e.shockRemaining > 0) e.shockRemaining = Math.max(0, e.shockRemaining - dt);
+      if (e.stunRemaining > 0) e.stunRemaining = Math.max(0, e.stunRemaining - dt);
       if (e.meleeSlowRemaining > 0) e.meleeSlowRemaining = Math.max(0, e.meleeSlowRemaining - dt);
       if (e.vulnRemaining > 0) {
         e.vulnRemaining = Math.max(0, e.vulnRemaining - dt);
@@ -1174,6 +1635,7 @@ export class GameEngine {
         let dot = 0;
         if (e.poisonRemaining > 0) dot += e.poisonDps * 0.5;
         if (e.burnRemaining > 0) dot += e.burnDps * 0.5;
+        if (e.shockRemaining > 0) dot += e.shockDps * 0.5;
         // Toxic Blast synergy: burn + poison together => +20% DoT damage
         if (e.burnRemaining > 0 && e.poisonRemaining > 0) {
           dot *= 1.2;
@@ -1274,9 +1736,38 @@ export class GameEngine {
     const trapsSnapshot: PlacedTrapSnapshot[] = this.traps.map((t) => {
       const def = TRAP_MAP[t.trapId];
       const stats = this.getEffectiveStats(t);
+      const prog = stats.progress;
+      const skills = getUnitSkills(def);
+      const skillCooldowns: PlacedSkillCooldown[] = [];
+      if (prog.transcendence >= 1) {
+        skillCooldowns.push({
+          slot: 1,
+          name: skills[0].name,
+          cooldown: Number((skills[0].cooldown * stats.mults.skillCooldownMult).toFixed(1)),
+          remaining: Number(t.skillTimers[1].toFixed(1)),
+        });
+      }
+      if (prog.transcendence >= 2) {
+        skillCooldowns.push({
+          slot: 2,
+          name: skills[1].name,
+          cooldown: Number((skills[1].cooldown * stats.mults.skillCooldownMult).toFixed(1)),
+          remaining: Number(t.skillTimers[2].toFixed(1)),
+        });
+      }
+      if (prog.evolved) {
+        skillCooldowns.push({
+          slot: 3,
+          name: skills[2].name,
+          cooldown: Number((skills[2].cooldown * stats.mults.skillCooldownMult).toFixed(1)),
+          remaining: Number(t.skillTimers[3].toFixed(1)),
+        });
+      }
+
       return {
         id: t.id,
         trapId: t.trapId,
+        displayName: getUnitDisplayName(def, prog),
         ownerId: t.ownerId,
         ownerIndex: t.ownerIndex,
         gx: t.gx,
@@ -1293,6 +1784,9 @@ export class GameEngine {
         upgradeCost: getUpgradeCost(def, t.materialTier),
         sellRefund: Math.round(t.investedGold * 0.7),
         lastFireAt: t.lastFireAt,
+        progress: prog,
+        awakenedElement: prog.awakened ? AWAKENED_ELEMENT_META[def.element].key : undefined,
+        skillCooldowns,
       };
     });
 
@@ -1315,6 +1809,7 @@ export class GameEngine {
       players: this.players.map((p) => ({
         ...p,
         placedCountByTrap: { ...p.placedCountByTrap },
+        maxPlaceByTrap: this.buildMaxPlaceMap(p.playerId, p.deckTrapIds, p.extraLimitPurchased),
       })),
       traps: trapsSnapshot,
       enemies: this.enemies.map((e) => ({
@@ -1332,6 +1827,7 @@ export class GameEngine {
         poisonRemaining: Number(e.poisonRemaining.toFixed(1)),
         frostRemaining: Number(e.frostRemaining.toFixed(1)),
         burnRemaining: Number(e.burnRemaining.toFixed(1)),
+        shockRemaining: Number(e.shockRemaining.toFixed(1)),
         meleeSlowRemaining: Number(e.meleeSlowRemaining.toFixed(1)),
         vulnRemaining: Number(e.vulnRemaining.toFixed(1)),
         antiHealRemaining: Number(e.antiHealRemaining.toFixed(1)),

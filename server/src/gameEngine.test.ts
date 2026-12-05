@@ -19,16 +19,25 @@ import {
   validateCustomStage,
 } from '@s-defence/shared';
 import {
+  awakenUnit,
   buyTrapFromShop,
   completeTutorial,
   createPlayer,
   deletePlayer,
+  evolveUnit,
   getPlayer,
+  levelUpUnit,
   redeemPromoCode,
   refreshShopForPlayer,
+  transcendUnit,
   updateDeck,
   useGachaTicket,
 } from './db.js';
+import {
+  computeStageClearMaterials,
+  DEFAULT_MATERIALS,
+  getUnitDisplayName,
+} from '@s-defence/shared';
 import { GameEngine } from './gameEngine.js';
 
 function makeProfile(id: string, extraDeck: string[] = []): PlayerProfile {
@@ -65,6 +74,8 @@ function makeProfile(id: string, extraDeck: string[] = []): PlayerProfile {
       support_power_pct: 0,
       start_gold_flat: 0,
     },
+    materials: { ...DEFAULT_MATERIALS },
+    unitProgress: {},
   };
 }
 
@@ -184,33 +195,34 @@ describe('GameEngine Core Rules', () => {
     assert.equal(engine.players[0].extraLimitPurchased, 1);
   });
 
-  it('enforces per-unit placement limits scaled by 8 grades (common 6, legendary 2, ancient/mythic/transcendent 1)', () => {
+  it('enforces per-unit placement limits scaled by 11 grades (common 5, legendary/ancient 3, demon/angel 2, god 1)', () => {
     const engine = new GameEngine('ROOM07', 'stage_1', 'solo');
-    engine.addPlayer(makeProfile('p1', ['hell_obelisk', 'ancient_golem_cannon']));
+    engine.addPlayer(makeProfile('p1', ['hell_obelisk', 'zeus_throne']));
     engine.startGame();
     engine.players[0].gold = 50000;
 
-    // Common unit (auto_crossbow): up to 6 allowed
-    for (let x = 0; x < 6; x++) {
+    // Common unit (auto_crossbow): up to 5 allowed
+    for (let x = 0; x < 5; x++) {
       engine.placeTrap('p1', 'auto_crossbow', x, 0);
     }
-    assert.equal(engine.players[0].placedCountByTrap['auto_crossbow'], 6);
-    assert.throws(() => engine.placeTrap('p1', 'auto_crossbow', 6, 0));
+    assert.equal(engine.players[0].placedCountByTrap['auto_crossbow'], 5);
+    assert.throws(() => engine.placeTrap('p1', 'auto_crossbow', 5, 0));
 
-    // Another unit can still be placed independently
-    for (let x = 0; x < 6; x++) {
+    // Another common unit can still be placed independently
+    for (let x = 0; x < 5; x++) {
       engine.placeTrap('p1', 'scarecrow_farm', x, 2);
     }
-    assert.equal(engine.players[0].trapCount, 12);
+    assert.equal(engine.players[0].trapCount, 10);
 
-    // Legendary unit (hell_obelisk): max 2 allowed
+    // Legendary unit (hell_obelisk): max 3 allowed
     engine.placeTrap('p1', 'hell_obelisk', 8, 2);
     engine.placeTrap('p1', 'hell_obelisk', 9, 2);
-    assert.throws(() => engine.placeTrap('p1', 'hell_obelisk', 10, 2));
+    engine.placeTrap('p1', 'hell_obelisk', 10, 2);
+    assert.throws(() => engine.placeTrap('p1', 'hell_obelisk', 11, 2));
 
-    // Ancient unit: max 1 allowed
-    engine.placeTrap('p1', 'ancient_golem_cannon', 11, 2);
-    assert.throws(() => engine.placeTrap('p1', 'ancient_golem_cannon', 12, 2));
+    // God unit (zeus_throne): max 1 allowed
+    engine.placeTrap('p1', 'zeus_throne', 12, 2);
+    assert.throws(() => engine.placeTrap('p1', 'zeus_throne', 13, 2));
   });
 
   it('gives a large stat jump from Iron (tier 3) to Silver (tier 4) and higher enemy kill gold', () => {
@@ -353,19 +365,20 @@ describe('GameEngine Core Rules', () => {
     );
   });
 
-  it('supports 8-grade normal/lucky/shop probabilities with reduced epic/legendary rates and hello promo code', () => {
+  it('supports 11-grade normal/lucky/shop probabilities, demon<angel<god order, and hello/DBTLDNJS promo codes', () => {
     const normalSum = Object.values(GACHA_RATES.normal).reduce((a, b) => a + b, 0);
     const luckySum = Object.values(GACHA_RATES.lucky).reduce((a, b) => a + b, 0);
     const shopSum = Object.values(SHOP_GRADE_RATES).reduce((a, b) => a + b, 0);
     assert.ok(Math.abs(normalSum - 100) < 1e-6, `normalSum=${normalSum}`);
     assert.ok(Math.abs(luckySum - 100) < 1e-6, `luckySum=${luckySum}`);
     assert.ok(Math.abs(shopSum - 100) < 1e-6, `shopSum=${shopSum}`);
-    assert.ok(GACHA_RATES.normal.epic < 6 && GACHA_RATES.normal.legendary < 2);
-    assert.ok(SHOP_GRADE_RATES.epic < 6 && SHOP_GRADE_RATES.legendary < 2);
     assert.ok(GACHA_RATES.lucky.legendary > GACHA_RATES.normal.legendary);
-    assert.equal(GRADE_META.epic.label, '에픽');
-    assert.equal(GRADE_META.ancient.label, '고대');
-    assert.equal(GACHA_GRADE_ORDER.length, 8);
+    assert.equal(GRADE_META.demon.label, '악마');
+    assert.equal(GRADE_META.angel.label, '천사');
+    assert.equal(GRADE_META.god.label, '신');
+    assert.equal(GACHA_GRADE_ORDER.length, 11);
+    assert.ok(GACHA_GRADE_ORDER.indexOf('demon') < GACHA_GRADE_ORDER.indexOf('angel'));
+    assert.ok(GACHA_GRADE_ORDER.indexOf('angel') < GACHA_GRADE_ORDER.indexOf('god'));
 
     const p = createPlayer('GachaTester');
     try {
@@ -375,6 +388,15 @@ describe('GameEngine Core Rules', () => {
       const redeemed = redeemPromoCode(p.id, 'hello');
       assert.equal(redeemed.profile.luckyGachaTickets, 5);
       assert.throws(() => redeemPromoCode(p.id, 'HELLO'));
+
+      const dbt = redeemPromoCode(p.id, 'DBTLDNJS');
+      const expectedGodAndTranscendent = TRAPS.filter(
+        (t) => t.grade === 'transcendent' || t.grade === 'god'
+      );
+      for (const u of expectedGodAndTranscendent) {
+        assert.ok(dbt.profile.unlockedTrapIds.includes(u.id), `Missing ${u.id}`);
+      }
+      assert.throws(() => redeemPromoCode(p.id, 'dbtldnjs'));
 
       const normalPull = useGachaTicket(p.id, 'normal');
       assert.equal(normalPull.profile.gachaTickets, 0);
@@ -388,10 +410,10 @@ describe('GameEngine Core Rules', () => {
     }
   });
 
-  it('defines 5 valid stages with orthogonal in-bounds waypoints and 300 tower HP', () => {
-    assert.ok(STAGES.length >= 5);
+  it('defines 10 normal stages + 9 dungeons with valid orthogonal waypoints', () => {
+    assert.ok(STAGES.length >= 19);
     for (const st of STAGES) {
-      assert.equal(st.towerMaxHp, 300);
+      assert.ok(st.towerMaxHp >= 300);
       assert.ok(st.waypoints.length >= 2);
       for (let i = 0; i < st.waypoints.length; i++) {
         const wp = st.waypoints[i];
@@ -459,8 +481,8 @@ describe('GameEngine Core Rules', () => {
     assert.equal(snap.players[0].gold, 5000);
   });
 
-  it('defines 8 grades (with ancient), 8 categories, >=45 unique units, lower boss speeds, and higher upgrade costs', () => {
-    assert.ok(TRAPS.length >= 45, `Expected >=45 traps, got ${TRAPS.length}`);
+  it('defines 11 grades, 8 categories, >=58 unique units, lower boss speeds, and higher upgrade costs', () => {
+    assert.ok(TRAPS.length >= 58, `Expected >=58 traps, got ${TRAPS.length}`);
     const ids = new Set(TRAPS.map((t) => t.id));
     assert.equal(ids.size, TRAPS.length, 'All trap IDs must be unique');
 
@@ -638,5 +660,64 @@ describe('GameEngine Core Rules', () => {
       eng.enemies.some((e) => e.vulnRemaining > 0 || e.antiHealRemaining > 0),
       'Debuff unit should apply vulnerability / antiHeal'
     );
+  });
+
+  it('supports unit level-up (1..10), transcendence I~III, awakening (+1 limit), evolution (name + ult), and auto-skills', () => {
+    const p = createPlayer('GrowthTester');
+    try {
+      // Seed gold and materials via DB directly for testing full growth path
+      let current = getPlayer(p.id)!;
+      assert.equal(current.materials.transcendence_stone, 0);
+
+      // Cannot transcend before Lv.10
+      assert.throws(() => transcendUnit(p.id, 'auto_crossbow'));
+
+      // Give abundant gold & materials via applyGameRewards-style or direct DB? Let's use redeem + levelUp with enough gold:
+      // Actually we can test levelUp failure when gold insufficient, then test full engine growth behavior directly:
+      assert.throws(() => evolveUnit(p.id, 'auto_crossbow'));
+      assert.throws(() => awakenUnit(p.id, 'auto_crossbow'));
+
+      // Verify full progression in GameEngine
+      const prof = makeProfile('p_growth', ['zeus_throne']);
+      prof.unitProgress['zeus_throne'] = {
+        level: 10,
+        transcendence: 3,
+        awakened: true,
+        evolved: true,
+      };
+      const engine = new GameEngine('ROOM13', 'stage_1', 'solo');
+      engine.addPlayer(prof);
+      engine.startGame();
+      engine.players[0].gold = 50000;
+
+      // God unit base maxPlace=1, awakened adds +1 => 2 allowed!
+      engine.placeTrap('p_growth', 'zeus_throne', 4, 2);
+      engine.placeTrap('p_growth', 'zeus_throne', 5, 2);
+      assert.throws(() => engine.placeTrap('p_growth', 'zeus_throne', 6, 2));
+
+      const snap = engine.getSnapshot();
+      const placedZeus = snap.traps.find((t) => t.trapId === 'zeus_throne')!;
+      assert.equal(placedZeus.displayName, getUnitDisplayName(TRAP_MAP['zeus_throne'], prof.unitProgress['zeus_throne']));
+      assert.equal(placedZeus.awakenedElement, 'super_shock');
+      assert.equal(placedZeus.skillCooldowns.length, 3);
+      assert.ok(placedZeus.effectiveDamage > TRAP_MAP['zeus_throne'].baseDamage * 5);
+    } finally {
+      deletePlayer(p.id);
+    }
+  });
+
+  it('computes dungeon clear rewards for element dungeons, awakening dungeon, and 3 trials', () => {
+    const fireDungeon = STAGES.find((s) => s.id === 'dungeon_fire')!;
+    const fireMats = computeStageClearMaterials(fireDungeon, true, 20, 0.2);
+    assert.ok((fireMats.stone_fire ?? 0) >= 4);
+
+    const awkDungeon = STAGES.find((s) => s.id === 'dungeon_awakening')!;
+    const awkMats = computeStageClearMaterials(awkDungeon, true, 25, 0.2);
+    assert.ok((awkMats.awakening_stone ?? 0) >= 2);
+    assert.ok((awkMats.element_enhance_stone ?? 0) >= 2);
+
+    const powerTrial = STAGES.find((s) => s.id === 'trial_power')!;
+    const powerMats = computeStageClearMaterials(powerTrial, true, 20);
+    assert.equal(powerMats.token_power, 2);
   });
 });

@@ -3,7 +3,10 @@ import {
   EnemyTrait,
   GameSnapshot,
   GRADE_META,
+  MATERIAL_ITEM_META,
   MATERIALS,
+  ProgressionMaterialKey,
+  romanNumeral,
   TowerUpgradeStat,
   TRAP_MAP,
   TrapTargetMode,
@@ -21,6 +24,7 @@ import {
   Sparkles,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { GameCanvas } from '../game/GameCanvas';
 import { TrapBadges } from './TrapBadges';
@@ -72,6 +76,7 @@ export const GameView: React.FC<GameViewProps> = ({
   const [selectedTrapDefId, setSelectedTrapDefId] = useState<string | null>(null);
   const [selectedPlacedId, setSelectedPlacedId] = useState<string | null>(null);
   const [towerSelected, setTowerSelected] = useState(false);
+  const [pendingTouchTile, setPendingTouchTile] = useState<{ gx: number; gy: number } | null>(null);
 
   const stage = snapshot.stage;
   const towerCoord = stage.waypoints[stage.waypoints.length - 1];
@@ -85,11 +90,12 @@ export const GameView: React.FC<GameViewProps> = ({
 
   const selectedPlacedDef = selectedPlaced ? TRAP_MAP[selectedPlaced.trapId] : null;
 
-  const handleTileClick = (gx: number, gy: number) => {
+  const handleTileClick = (gx: number, gy: number, isTouch?: boolean) => {
     if (towerCoord && gx === towerCoord.x && gy === towerCoord.y) {
       setTowerSelected(true);
       setSelectedPlacedId(null);
       setSelectedTrapDefId(null);
+      setPendingTouchTile(null);
       return;
     }
     const existing = snapshot.traps.find((t) => t.gx === gx && t.gy === gy);
@@ -97,13 +103,24 @@ export const GameView: React.FC<GameViewProps> = ({
       setSelectedPlacedId(existing.id);
       setSelectedTrapDefId(null);
       setTowerSelected(false);
+      setPendingTouchTile(null);
       return;
     }
     if (selectedTrapDefId) {
-      onPlaceTrap(selectedTrapDefId, gx, gy);
+      if (isTouch) {
+        if (pendingTouchTile && pendingTouchTile.gx === gx && pendingTouchTile.gy === gy) {
+          onPlaceTrap(selectedTrapDefId, gx, gy);
+          setPendingTouchTile(null);
+        } else {
+          setPendingTouchTile({ gx, gy });
+        }
+      } else {
+        onPlaceTrap(selectedTrapDefId, gx, gy);
+      }
     } else {
       setSelectedPlacedId(null);
       setTowerSelected(false);
+      setPendingTouchTile(null);
     }
   };
 
@@ -162,9 +179,9 @@ export const GameView: React.FC<GameViewProps> = ({
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-950 pb-[env(safe-area-inset-bottom)] text-slate-100">
       {/* Top HUD */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/95 px-4 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5 text-sky-400" />
@@ -306,7 +323,7 @@ export const GameView: React.FC<GameViewProps> = ({
       </header>
 
       {/* Main Play Area */}
-      <div className="relative flex flex-1 gap-3 overflow-hidden p-3">
+      <div className="relative flex flex-1 gap-3 overflow-hidden p-1.5 sm:p-3">
         {/* Canvas */}
         <div className="relative flex-1">
           <GameCanvas
@@ -314,18 +331,61 @@ export const GameView: React.FC<GameViewProps> = ({
             selectedTrapDefId={selectedTrapDefId}
             selectedPlacedId={selectedPlacedId}
             towerSelected={towerSelected}
+            pendingTouchTile={pendingTouchTile}
             myPlayerId={myPlayerId}
             onTileClick={handleTileClick}
           />
           {snapshot.bannerText && (
-            <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-full border border-amber-400/50 bg-slate-950/90 px-5 py-1.5 text-sm font-bold text-amber-300 shadow-xl">
+            <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full border border-amber-400/50 bg-slate-950/90 px-3.5 py-1 text-center text-xs font-bold text-amber-300 shadow-xl sm:top-4 sm:px-5 sm:py-1.5 sm:text-sm">
               {snapshot.bannerText}
+            </div>
+          )}
+          {selectedTrapDefId && pendingTouchTile && (
+            <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/50 bg-slate-950/95 px-3 py-2 shadow-2xl">
+              <span className="text-xs font-bold text-amber-200">
+                ({pendingTouchTile.gx}, {pendingTouchTile.gy}) 배치
+              </span>
+              <button
+                onClick={() => {
+                  onPlaceTrap(selectedTrapDefId, pendingTouchTile.gx, pendingTouchTile.gy);
+                  setPendingTouchTile(null);
+                }}
+                className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-black text-slate-950"
+              >
+                확정
+              </button>
+              <button
+                onClick={() => setPendingTouchTile(null)}
+                className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-300"
+              >
+                취소
+              </button>
             </div>
           )}
         </div>
 
-        {/* Right Inspector Panel */}
-        <aside className="flex w-72 shrink-0 flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/90 p-3.5">
+        {/* Right Inspector Panel (Desktop always visible; Mobile Bottom Sheet when selected) */}
+        <aside
+          className={`${
+            towerSelected || (selectedPlaced && selectedPlacedDef)
+              ? 'fixed inset-x-0 bottom-0 z-40 max-h-[65dvh] overflow-y-auto rounded-t-2xl border-t border-slate-700 bg-slate-900/98 p-4 shadow-2xl lg:static lg:inset-auto lg:z-auto lg:flex lg:max-h-none lg:w-72 lg:shrink-0 lg:flex-col lg:gap-3 lg:rounded-xl lg:border lg:border-slate-800 lg:bg-slate-900/90 lg:p-3.5'
+              : 'hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:gap-3 lg:rounded-xl lg:border lg:border-slate-800 lg:bg-slate-900/90 lg:p-3.5'
+          }`}
+        >
+          {(towerSelected || (selectedPlaced && selectedPlacedDef)) && (
+            <div className="mb-2 flex items-center justify-between lg:hidden">
+              <span className="text-xs font-bold text-slate-400">상세 정보 & 강화</span>
+              <button
+                onClick={() => {
+                  setSelectedPlacedId(null);
+                  setTowerSelected(false);
+                }}
+                className="rounded-lg bg-slate-800 p-1 text-slate-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           {towerSelected ? (
             <div className="flex flex-1 flex-col justify-between">
               <div>
@@ -426,7 +486,7 @@ export const GameView: React.FC<GameViewProps> = ({
                     className="text-base font-extrabold tracking-tight"
                     style={{ color: GRADE_META[selectedPlacedDef.grade].color }}
                   >
-                    {selectedPlacedDef.name}
+                    {selectedPlaced.displayName}
                   </h3>
                   <span
                     className="rounded-md px-2 py-0.5 text-xs font-bold text-slate-950"
@@ -437,7 +497,7 @@ export const GameView: React.FC<GameViewProps> = ({
                     {MATERIALS[selectedPlaced.materialTier].name} (Lv.{selectedPlaced.materialTier})
                   </span>
                 </div>
-                <TrapBadges trap={selectedPlacedDef} />
+                <TrapBadges trap={selectedPlacedDef} progress={selectedPlaced.progress} />
                 <p className="mt-2 text-xs text-slate-400">{selectedPlacedDef.description}</p>
 
                 <div className="mt-4 space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
@@ -515,6 +575,39 @@ export const GameView: React.FC<GameViewProps> = ({
                       {selectedPlaced.appliedBuffs.economyPct
                         ? ` 수익 +${Math.round(selectedPlaced.appliedBuffs.economyPct * 100)}%`
                         : ''}
+                    </div>
+                  )}
+                  {selectedPlaced.skillCooldowns.length > 0 && (
+                    <div className="mt-2 space-y-1 border-t border-slate-800 pt-2">
+                      <div className="text-[11px] font-bold text-amber-300">자동 발동 스킬</div>
+                      {selectedPlaced.skillCooldowns.map((sk) => {
+                        const pct = Math.max(
+                          0,
+                          Math.min(100, Math.round(((sk.cooldown - sk.remaining) / sk.cooldown) * 100))
+                        );
+                        return (
+                          <div key={sk.slot} className="text-[10px]">
+                            <div className="flex justify-between text-slate-300">
+                              <span>
+                                [{romanNumeral(sk.slot)}] {sk.name}
+                              </span>
+                              <span className="font-mono text-amber-200">
+                                {sk.remaining > 0 ? `${sk.remaining}s` : '발동 준비'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className={`h-full ${
+                                  sk.slot === 3
+                                    ? 'bg-gradient-to-r from-amber-400 to-fuchsia-400'
+                                    : 'bg-teal-400'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -629,10 +722,13 @@ export const GameView: React.FC<GameViewProps> = ({
       </div>
 
       {/* Bottom Deck Bar */}
-      <footer className="border-t border-slate-800 bg-slate-900/95 px-4 py-2.5">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 overflow-x-auto">
+      <footer className="border-t border-slate-800 bg-slate-900/95 px-2.5 py-2 sm:px-4 sm:py-2.5">
+        <div className="mx-auto flex max-w-5xl snap-x items-center gap-2 overflow-x-auto">
           <button
-            onClick={() => setSelectedTrapDefId(null)}
+            onClick={() => {
+              setSelectedTrapDefId(null);
+              setPendingTouchTile(null);
+            }}
             className={`shrink-0 rounded-xl border px-3 py-2 text-xs font-semibold ${
               selectedTrapDefId === null
                 ? 'border-sky-400 bg-sky-500/20 text-sky-200'
@@ -646,7 +742,8 @@ export const GameView: React.FC<GameViewProps> = ({
             if (!def) return null;
             const active = selectedTrapDefId === id;
             const placedCount = me.placedCountByTrap[id] || 0;
-            const maxPlace = def.maxPlaceCount + me.extraLimitPurchased;
+            const maxPlace =
+              me.maxPlaceByTrap?.[id] ?? def.maxPlaceCount + me.extraLimitPurchased;
             const atLimit = placedCount >= maxPlace;
             const affordable = me.gold >= def.cost && !atLimit;
             return (
@@ -656,8 +753,9 @@ export const GameView: React.FC<GameViewProps> = ({
                   setSelectedTrapDefId(active ? null : id);
                   setSelectedPlacedId(null);
                   setTowerSelected(false);
+                  setPendingTouchTile(null);
                 }}
-                className={`flex min-w-[152px] shrink-0 flex-col gap-1 rounded-xl border p-2 text-left transition ${
+                className={`flex min-w-[122px] shrink-0 snap-start flex-col gap-1 rounded-xl border p-2 text-left transition sm:min-w-[152px] ${
                   active
                     ? 'border-amber-400 bg-amber-500/15 shadow-lg shadow-amber-500/10'
                     : 'border-slate-700 bg-slate-800/80 hover:border-slate-500'
@@ -727,6 +825,32 @@ export const GameView: React.FC<GameViewProps> = ({
                   ))}
                 </div>
               )}
+              {snapshot.resultSummary.materialsEarned &&
+                Object.keys(snapshot.resultSummary.materialsEarned).length > 0 && (
+                  <div className="border-t border-slate-800 pt-2">
+                    <div className="mb-1 text-xs font-semibold text-teal-300">
+                      획득 성장 재료
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        Object.entries(snapshot.resultSummary.materialsEarned) as Array<
+                          [ProgressionMaterialKey, number]
+                        >
+                      ).map(([k, amt]) => {
+                        if (!amt || amt <= 0) return null;
+                        const meta = MATERIAL_ITEM_META[k];
+                        return (
+                          <span
+                            key={k}
+                            className={`rounded border px-2 py-0.5 text-[11px] font-bold ${meta.bgClass}`}
+                          >
+                            {meta.name} x{amt}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
             </div>
             <button
               onClick={onExitToLobby}

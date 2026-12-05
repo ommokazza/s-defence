@@ -11,7 +11,13 @@ export type TrapCategory =
   | 'support';
 
 export type PlacementRule = 'ground' | 'path';
-export type DamageElement = 'physical' | 'poison' | 'frost' | 'fire';
+export type DamageElement = 'physical' | 'poison' | 'frost' | 'fire' | 'electric';
+export type AwakenedElement =
+  | 'destruction'
+  | 'abyss_poison'
+  | 'absolute_zero'
+  | 'hellfire'
+  | 'super_shock';
 export type MaterialTier = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type UnlockSource = 'starter' | 'shop' | 'level' | 'gacha';
 export type UnitGrade =
@@ -22,7 +28,10 @@ export type UnitGrade =
   | 'legendary'
   | 'mythic'
   | 'ancient'
-  | 'transcendent';
+  | 'transcendent'
+  | 'demon'
+  | 'angel'
+  | 'god';
 export type GachaTicketType = 'normal' | 'lucky';
 export type TrapTargetMode = 'first' | 'strong' | 'weak' | 'fast';
 export type EnemyTrait = 'armored' | 'fast' | 'regen' | 'shielded' | 'swarm';
@@ -98,11 +107,83 @@ export type TrapShape =
   | 'anvil'
   | 'abundance_altar'
   | 'lighthouse'
-  | 'divine_sanctuary';
+  | 'divine_sanctuary'
+  | 'volt_turret'
+  | 'shock_pad'
+  | 'plasma_katana'
+  | 'inferno_archfiend'
+  | 'abyss_executioner'
+  | 'demon_volt_spire'
+  | 'hellgate_maw'
+  | 'seraph_sniper'
+  | 'archangel_blade'
+  | 'cherub_prism'
+  | 'heavenly_choir'
+  | 'zeus_throne'
+  | 'solaris_deity'
+  | 'kronos_sanctum'
+  | 'pantheon_vault';
+
+export type SkillSlot = 1 | 2 | 3;
+
+export type SkillKind =
+  | 'burst_aoe'
+  | 'pierce_shot'
+  | 'whirlwind_slash'
+  | 'chain_storm'
+  | 'mass_debuff'
+  | 'gold_surge'
+  | 'support_overclock'
+  | 'tower_heal'
+  | 'ultimate_meteor'
+  | 'ultimate_sniper'
+  | 'ultimate_slash'
+  | 'ultimate_storm'
+  | 'ultimate_eclipse'
+  | 'ultimate_treasury'
+  | 'ultimate_sanctuary';
+
+export interface UnitSkillDef {
+  slot: SkillSlot;
+  name: string;
+  description: string;
+  cooldown: number; // seconds
+  kind: SkillKind;
+  damageMult?: number;
+  aoeRadius?: number;
+  chainCount?: number;
+  goldBonus?: number;
+  towerHeal?: number;
+  buffBoostPct?: number;
+  duration?: number;
+}
+
+export interface UnitProgress {
+  level: number; // 1..10
+  transcendence: 0 | 1 | 2 | 3; // 0, I, II, III
+  awakened: boolean;
+  evolved: boolean;
+}
+
+export type ProgressionMaterialKey =
+  | 'transcendence_stone'
+  | 'stone_physical'
+  | 'stone_fire'
+  | 'stone_frost'
+  | 'stone_poison'
+  | 'stone_electric'
+  | 'awakening_stone'
+  | 'element_enhance_stone'
+  | 'token_power'
+  | 'token_speed'
+  | 'token_wisdom';
+
+export type MaterialInventory = Record<ProgressionMaterialKey, number>;
 
 export interface TrapDefinition {
   id: string;
   name: string;
+  evolvedName?: string;
   grade: UnitGrade;
   maxPlaceCount: number;
   category: TrapCategory;
@@ -175,6 +256,14 @@ export interface StageTheme {
   pathStroke: string;
 }
 
+export type StageKind =
+  | 'normal'
+  | 'element_dungeon'
+  | 'awakening_dungeon'
+  | 'trial_power'
+  | 'trial_speed'
+  | 'trial_wisdom';
+
 export interface StageDefinition {
   id: string;
   name: string;
@@ -188,8 +277,14 @@ export interface StageDefinition {
   baseTrapLimit: number;
   wave50MaxExtraLimit: number;
   wave50ExpandCost: number;
-  difficulty?: 1 | 2 | 3 | 4 | 5;
+  difficulty?: number; // 1..12
   maxWaves?: number;
+  stageKind?: StageKind;
+  enemyHpScale?: number;
+  enemySpeedScale?: number;
+  dungeonElement?: DamageElement;
+  rewardPreview?: string;
+  transcendenceStoneDropBase?: number;
   isCustom?: boolean;
   theme?: StageTheme;
 }
@@ -254,11 +349,21 @@ export interface PlayerProfile {
     activeXpBoost: boolean;
   };
   relics: Record<RelicType, number>;
+  materials: MaterialInventory;
+  unitProgress: Record<string, UnitProgress>;
+}
+
+export interface PlacedSkillCooldown {
+  slot: SkillSlot;
+  name: string;
+  cooldown: number;
+  remaining: number;
 }
 
 export interface PlacedTrapSnapshot {
   id: string;
   trapId: string;
+  displayName: string;
   ownerId: string;
   ownerIndex: 0 | 1;
   gx: number;
@@ -275,6 +380,9 @@ export interface PlacedTrapSnapshot {
   upgradeCost: number | null; // null if max tier 7
   sellRefund: number;
   lastFireAt: number;
+  progress: UnitProgress;
+  awakenedElement?: AwakenedElement;
+  skillCooldowns: PlacedSkillCooldown[];
 }
 
 export interface EnemySnapshot {
@@ -292,6 +400,7 @@ export interface EnemySnapshot {
   poisonRemaining: number;
   frostRemaining: number;
   burnRemaining: number;
+  shockRemaining: number;
   meleeSlowRemaining: number;
   vulnRemaining: number;
   antiHealRemaining: number;
@@ -321,7 +430,9 @@ export interface EffectSnapshot {
     | 'tower_hit'
     | 'slash_arc'
     | 'chain_lightning'
-    | 'synergy_pop';
+    | 'synergy_pop'
+    | 'skill_cast'
+    | 'ultimate_cast';
   x: number;
   y: number;
   toX?: number;
@@ -332,6 +443,7 @@ export interface EffectSnapshot {
   text?: string;
   angle?: number;
   arcSpan?: number;
+  awakened?: boolean;
 }
 
 export interface NextWavePreview {
@@ -366,6 +478,7 @@ export interface GamePlayerState {
   trapCount: number;
   trapLimit: number;
   placedCountByTrap: Record<string, number>;
+  maxPlaceByTrap: Record<string, number>;
   extraLimitPurchased: number;
   deckTrapIds: string[];
   ready: boolean;
@@ -401,6 +514,7 @@ export interface GameSnapshot {
     lobbyGoldEarned: number;
     xpEarned: number;
     bossDrops: BossDropItem[];
+    materialsEarned?: Partial<MaterialInventory>;
   };
 }
 

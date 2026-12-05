@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   ShoppingBag,
   Sparkles,
+  Swords,
   Ticket,
   User,
   Users,
@@ -28,6 +29,7 @@ import { LobbyModals, ModalTab } from './components/LobbyModals';
 import { CustomStageEditor } from './components/CustomStageEditor';
 import { GameView } from './components/GameView';
 import { TutorialOverlay } from './components/TutorialOverlay';
+import { UnitGrowthModal } from './components/UnitGrowthModal';
 import { sound } from './game/sound';
 
 export function App() {
@@ -37,9 +39,11 @@ export function App() {
 
   // Lobby mode settings above Play button
   const [mode, setMode] = useState<'solo' | 'coop'>('solo');
+  const [stageTab, setStageTab] = useState<'normal' | 'element' | 'special'>('normal');
   const [stageId, setStageId] = useState<string>(STAGES[0].id);
   const [joinCode, setJoinCode] = useState('');
   const [modalTab, setModalTab] = useState<ModalTab>(null);
+  const [growthModalOpen, setGrowthModalOpen] = useState(false);
   const [customEditorOpen, setCustomEditorOpen] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
   const tutorialCheckedRef = useRef(false);
@@ -201,10 +205,30 @@ export function App() {
   ).length;
   const xpPct = Math.min(100, Math.round((profile.xp / profile.xpToNext) * 100));
 
+  const filteredStages = STAGES.filter((st) => {
+    const kind = st.stageKind ?? 'normal';
+    if (stageTab === 'normal') return kind === 'normal';
+    if (stageTab === 'element') return kind === 'element_dungeon';
+    return kind !== 'normal' && kind !== 'element_dungeon';
+  });
+
+  const handleStageTabChange = (nextTab: 'normal' | 'element' | 'special') => {
+    setStageTab(nextTab);
+    const list = STAGES.filter((st) => {
+      const kind = st.stageKind ?? 'normal';
+      if (nextTab === 'normal') return kind === 'normal';
+      if (nextTab === 'element') return kind === 'element_dungeon';
+      return kind !== 'normal' && kind !== 'element_dungeon';
+    });
+    if (list.length > 0 && !list.some((s) => s.id === stageId)) {
+      setStageId(list[0].id);
+    }
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black text-slate-100">
+    <div className="flex min-h-[100dvh] flex-col bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black pb-[env(safe-area-inset-bottom)] text-slate-100">
       {/* Top Profile Header */}
-      <header className="border-b border-slate-800/80 bg-slate-950/70 px-6 py-4 backdrop-blur-md">
+      <header className="border-b border-slate-800/80 bg-slate-950/70 px-4 py-3 backdrop-blur-md sm:px-6 sm:py-4">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-rose-600 font-black text-slate-950 shadow-lg">
@@ -324,26 +348,53 @@ export function App() {
           )}
 
           <div className="mb-5">
-            <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-400">
-              스테이지 선택
-            </label>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                전장 & 던전 선택
+              </label>
+              <div className="flex gap-1">
+                {(
+                  [
+                    ['normal', '일반(10)'],
+                    ['element', '속성던전(5)'],
+                    ['special', '각성·시련(4)'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    onClick={() => handleStageTabChange(key)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                      stageTab === key
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <select
               value={stageId}
               onChange={(e) => setStageId(e.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm font-semibold text-white"
             >
-              {STAGES.map((st) => (
+              {filteredStages.map((st) => (
                 <option key={st.id} value={st.id}>
-                  {'★'.repeat(st.difficulty || 1)}
-                  {'☆'.repeat(5 - (st.difficulty || 1))} {st.name} (시작 {st.startGold}G ·{' '}
-                  {st.cols}x{st.rows})
+                  [난이도 {st.difficulty || 1}] {st.name} (시작 {st.startGold}G ·{' '}
+                  {st.maxWaves ?? 50}W)
                 </option>
               ))}
             </select>
             {(() => {
               const cur = STAGES.find((s) => s.id === stageId);
               return cur ? (
-                <p className="mt-1.5 text-xs text-slate-400">{cur.subtitle}</p>
+                <div className="mt-1.5 space-y-0.5 text-xs">
+                  <p className="text-slate-400">{cur.subtitle}</p>
+                  {cur.rewardPreview && (
+                    <p className="font-semibold text-emerald-300">보상: {cur.rewardPreview}</p>
+                  )}
+                </div>
               ) : null;
             })()}
           </div>
@@ -368,24 +419,31 @@ export function App() {
         </div>
 
         {/* Bottom Menu Bar */}
-        <div className="mt-6 grid w-full max-w-2xl grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="mt-6 grid w-full max-w-3xl grid-cols-3 gap-2.5 sm:grid-cols-6 sm:gap-3">
           <button
             onClick={() => setModalTab('shop')}
-            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-amber-500/40 hover:bg-slate-800"
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-amber-500/40 hover:bg-slate-800"
           >
             <ShoppingBag className="h-5 w-5 text-amber-400" />
             유닛 상점
           </button>
           <button
             onClick={() => setModalTab('deck')}
-            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-sky-500/40 hover:bg-slate-800"
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-sky-500/40 hover:bg-slate-800"
           >
             <Layers className="h-5 w-5 text-sky-400" />
             덱 편성 ({profile.deckTrapIds.length}/{MAX_DECK_SIZE})
           </button>
           <button
+            onClick={() => setGrowthModalOpen(true)}
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-pink-500/35 bg-pink-500/10 p-3 text-xs font-bold text-pink-200 hover:border-pink-400 hover:bg-pink-500/20"
+          >
+            <Swords className="h-5 w-5 text-pink-400" />
+            유닛 육성
+          </button>
+          <button
             onClick={() => setModalTab('rewards')}
-            className="relative flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-emerald-500/40 hover:bg-slate-800"
+            className="relative flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-emerald-500/40 hover:bg-slate-800"
           >
             {unclaimedCount > 0 && (
               <span className="absolute top-2 right-2 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
@@ -397,14 +455,14 @@ export function App() {
           </button>
           <button
             onClick={() => setModalTab('inventory')}
-            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-fuchsia-500/40 hover:bg-slate-800"
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-fuchsia-500/40 hover:bg-slate-800"
           >
             <Sparkles className="h-5 w-5 text-fuchsia-400" />
             뽑기·유물
           </button>
           <button
             onClick={() => setModalTab('settings')}
-            className="col-span-2 flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 text-xs font-bold text-slate-200 hover:border-slate-500 hover:bg-slate-800 sm:col-span-1"
+            className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 text-xs font-bold text-slate-200 hover:border-slate-500 hover:bg-slate-800"
           >
             <Settings className="h-5 w-5 text-slate-400" />
             설정
@@ -418,6 +476,13 @@ export function App() {
         onClose={() => setModalTab(null)}
         onProfileUpdate={setProfile}
         onOpenTutorial={() => setShowTutorial(true)}
+      />
+
+      <UnitGrowthModal
+        open={growthModalOpen}
+        profile={profile}
+        onClose={() => setGrowthModalOpen(false)}
+        onProfileUpdate={setProfile}
       />
 
       <TutorialOverlay

@@ -1,4 +1,4 @@
-import { EnemyDefinition } from './types.js';
+import { EnemyDefinition, StageDefinition } from './types.js';
 
 export const ENEMIES: EnemyDefinition[] = [
   {
@@ -207,18 +207,36 @@ export interface WaveSpawnPlan {
   bossNotice?: string;
 }
 
-export function getWavePlan(wave: number, playerCount: number): WaveSpawnPlan {
+export function getWavePlan(
+  wave: number,
+  playerCount: number,
+  stage?: StageDefinition
+): WaveSpawnPlan {
   const coopScale = playerCount >= 2 ? 1.7 : 1.0;
-  const hpMultiplier = Math.pow(1.135, wave - 1) * coopScale;
+  const stageHpScale = stage?.enemyHpScale ?? 1.0;
+  const maxWaves = stage?.maxWaves ?? 50;
+  const stageKind = stage?.stageKind ?? 'normal';
+  const hpMultiplier = Math.pow(1.135, wave - 1) * coopScale * stageHpScale;
 
-  if (wave === 50) {
+  // For shorter 20/25 wave dungeons, scale wave intensity slightly faster per wave
+  const effectiveWave = maxWaves <= 25 ? Math.min(50, Math.round(wave * (50 / maxWaves))) : wave;
+
+  if (wave === maxWaves) {
     return {
       wave,
-      bossNotice: '최종 보스 출현! 심연의 마녀 여왕 릴리스 (설치 한도 확장 가능!)',
+      bossNotice:
+        maxWaves === 50
+          ? '최종 보스 출현! 심연의 마녀 여왕 릴리스 (설치 한도 확장 가능!)'
+          : `던전 최종 보스 출현! 심연의 마녀 여왕 릴리스`,
       entries: [
-        { enemyId: 'bone_knight', count: 8, interval: 0.7, hpMultiplier: hpMultiplier * 0.9 },
-        { enemyId: 'curse_warlock', count: 8, interval: 0.7, hpMultiplier: hpMultiplier * 0.9 },
-        { enemyId: 'final_boss_abyss_queen', count: 1, interval: 1.5, hpMultiplier: coopScale * 2.2 },
+        { enemyId: 'bone_knight', count: 8, interval: 0.65, hpMultiplier: hpMultiplier * 0.95 },
+        { enemyId: 'curse_warlock', count: 8, interval: 0.65, hpMultiplier: hpMultiplier * 0.95 },
+        {
+          enemyId: 'final_boss_abyss_queen',
+          count: 1,
+          interval: 1.5,
+          hpMultiplier: coopScale * stageHpScale * (maxWaves <= 25 ? 1.45 : 2.2),
+        },
       ],
     };
   }
@@ -229,8 +247,18 @@ export function getWavePlan(wave: number, playerCount: number): WaveSpawnPlan {
       wave,
       bossNotice: `웨이브 ${wave} 대보스 출현!`,
       entries: [
-        { enemyId: 'skeleton', count: 6 + Math.floor(wave / 5), interval: 0.65, hpMultiplier },
-        { enemyId: bossId, count: 1, interval: 1.2, hpMultiplier: Math.pow(1.11, wave - 1) * coopScale },
+        {
+          enemyId: stageKind === 'trial_speed' ? 'ghoul' : 'skeleton',
+          count: 6 + Math.floor(effectiveWave / 5),
+          interval: 0.6,
+          hpMultiplier,
+        },
+        {
+          enemyId: bossId,
+          count: 1,
+          interval: 1.2,
+          hpMultiplier: Math.pow(1.11, effectiveWave - 1) * coopScale * stageHpScale,
+        },
       ],
     };
   }
@@ -241,22 +269,47 @@ export function getWavePlan(wave: number, playerCount: number): WaveSpawnPlan {
       wave,
       bossNotice: `웨이브 ${wave} 중간 보스 출현!`,
       entries: [
-        { enemyId: 'apprentice_witch', count: 5 + Math.floor(wave / 6), interval: 0.75, hpMultiplier },
-        { enemyId: midId, count: 1, interval: 1.2, hpMultiplier: Math.pow(1.11, wave - 1) * coopScale },
+        {
+          enemyId: stageKind === 'trial_power' ? 'bone_knight' : 'apprentice_witch',
+          count: 5 + Math.floor(effectiveWave / 6),
+          interval: 0.7,
+          hpMultiplier,
+        },
+        {
+          enemyId: midId,
+          count: 1,
+          interval: 1.2,
+          hpMultiplier: Math.pow(1.11, effectiveWave - 1) * coopScale * stageHpScale,
+        },
       ],
     };
   }
 
-  // Normal waves 1..49
-  const count = 6 + Math.floor(wave * 0.7);
-  const interval = Math.max(0.42, 1.05 - wave * 0.012);
-  const pool: string[] = ['skeleton'];
-  if (wave >= 2) pool.push('zombie');
-  if (wave >= 4) pool.push('ghoul');
-  if (wave >= 7) pool.push('apprentice_witch');
-  if (wave >= 12) pool.push('pumpkin_wraith');
-  if (wave >= 18) pool.push('bone_knight');
-  if (wave >= 24) pool.push('curse_warlock');
+  // Normal / Dungeon waves
+  const count =
+    stageKind === 'trial_speed'
+      ? 10 + Math.floor(effectiveWave * 0.85)
+      : 6 + Math.floor(effectiveWave * 0.7);
+  const interval =
+    stageKind === 'trial_speed'
+      ? Math.max(0.28, 0.8 - effectiveWave * 0.01)
+      : Math.max(0.42, 1.05 - effectiveWave * 0.012);
+
+  let pool: string[] = ['skeleton'];
+  if (stageKind === 'trial_power') {
+    pool = ['zombie', 'pumpkin_wraith', 'bone_knight', 'curse_warlock'];
+  } else if (stageKind === 'trial_speed') {
+    pool = ['skeleton', 'ghoul', 'apprentice_witch'];
+  } else if (stageKind === 'trial_wisdom') {
+    pool = ['bone_knight', 'curse_warlock', 'pumpkin_wraith', 'ghoul'];
+  } else {
+    if (effectiveWave >= 2) pool.push('zombie');
+    if (effectiveWave >= 4) pool.push('ghoul');
+    if (effectiveWave >= 7) pool.push('apprentice_witch');
+    if (effectiveWave >= 12) pool.push('pumpkin_wraith');
+    if (effectiveWave >= 18) pool.push('bone_knight');
+    if (effectiveWave >= 24) pool.push('curse_warlock');
+  }
 
   const primary = pool[(wave - 1) % pool.length];
   const secondary = pool[Math.max(0, pool.length - 2)];

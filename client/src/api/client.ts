@@ -96,6 +96,22 @@ export function activatePotion(playerId: string, kind: 'gold' | 'xp'): Promise<P
   return postJson<PlayerProfile>('/api/potions/activate', { playerId, kind });
 }
 
+export function levelUpUnit(playerId: string, trapId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/units/level-up', { playerId, trapId });
+}
+
+export function transcendUnit(playerId: string, trapId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/units/transcend', { playerId, trapId });
+}
+
+export function awakenUnit(playerId: string, trapId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/units/awaken', { playerId, trapId });
+}
+
+export function evolveUnit(playerId: string, trapId: string): Promise<PlayerProfile> {
+  return postJson<PlayerProfile>('/api/units/evolve', { playerId, trapId });
+}
+
 export function getTrapName(trapId: string): string {
   return TRAP_MAP[trapId]?.name || trapId;
 }

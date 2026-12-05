@@ -174,19 +174,22 @@ export class RoomManager {
     const wavesCleared = victory ? finalSnap.wave : Math.max(0, finalSnap.wave - 1);
     const isCustom = Boolean(room.engine.stage.isCustom);
     const rewardScale = isCustom ? 0.3 : 1.0;
-    const baseGold = Math.round((wavesCleared * 12 + (victory ? 250 : 20)) * rewardScale);
-    const baseXp = Math.round((wavesCleared * 18 + (victory ? 300 : 25)) * rewardScale);
+    const diffBonus = 1 + Math.max(0, (room.engine.stage.difficulty ?? 1) - 1) * 0.12;
+    const baseGold = Math.round((wavesCleared * 12 + (victory ? 250 : 20)) * rewardScale * diffBonus);
+    const baseXp = Math.round((wavesCleared * 18 + (victory ? 300 : 25)) * rewardScale * diffBonus);
     const drops = isCustom ? [] : finalSnap.bossDropsEarned;
+    const materialsEarned = isCustom ? {} : room.engine.getMaterialsEarned(victory, wavesCleared);
 
     for (const p of finalSnap.players) {
       try {
-        const res = applyGameRewards(p.playerId, baseGold, baseXp, drops);
+        const res = applyGameRewards(p.playerId, baseGold, baseXp, drops, materialsEarned);
         room.finalSummaryByPlayer.set(p.playerId, {
           victory,
           wavesCleared,
           lobbyGoldEarned: res.finalGold,
           xpEarned: res.finalXp,
           bossDrops: drops,
+          materialsEarned,
         });
       } catch (e) {
         console.error('Failed to apply rewards for', p.playerId, e);

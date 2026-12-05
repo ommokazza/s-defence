@@ -18,6 +18,7 @@ const ELEMENT_COLORS: Record<DamageElement, string> = {
   poison: '#4ADE80',
   frost: '#38BDF8',
   fire: '#FB923C',
+  electric: '#FACC15',
 };
 
 const ELEMENT_GLOW: Record<DamageElement, string> = {
@@ -25,6 +26,7 @@ const ELEMENT_GLOW: Record<DamageElement, string> = {
   poison: '#22C55E',
   frost: '#0EA5E9',
   fire: '#F97316',
+  electric: '#EAB308',
 };
 
 // Client-side fire pulse tracker (smooth recoil animation without extra server traffic)
@@ -376,21 +378,38 @@ function drawTrap(
   ctx.save();
   ctx.scale(pulseScale, pulseScale);
 
-  // High-tier grade aura ring (legendary/mythic/ancient/transcendent)
+  // High-tier grade aura ring + Awakened/Evolved aura
+  const isAwakened = Boolean(trap.progress?.awakened);
+  const isEvolved = Boolean(trap.progress?.evolved);
   if (
     def.grade === 'mythic' ||
     def.grade === 'ancient' ||
-    def.grade === 'transcendent'
+    def.grade === 'transcendent' ||
+    def.grade === 'demon' ||
+    def.grade === 'angel' ||
+    def.grade === 'god' ||
+    isAwakened ||
+    isEvolved
   ) {
     ctx.save();
-    ctx.rotate(timeSec * (def.grade === 'transcendent' ? 1.8 : 1.1));
-    ctx.strokeStyle = gradeColor;
-    ctx.globalAlpha = 0.65;
-    ctx.lineWidth = def.grade === 'transcendent' ? 2.2 : 1.6;
-    ctx.setLineDash(def.grade === 'transcendent' ? [6, 3] : [4, 4]);
+    ctx.rotate(timeSec * (def.grade === 'god' || isEvolved ? 2.1 : 1.3));
+    ctx.strokeStyle = isEvolved ? '#FDE047' : isAwakened ? '#F472B6' : gradeColor;
+    ctx.globalAlpha = isEvolved ? 0.85 : 0.65;
+    ctx.lineWidth = isEvolved || def.grade === 'god' ? 2.5 : 1.7;
+    ctx.setLineDash(isAwakened || def.grade === 'god' ? [6, 3] : [4, 4]);
     ctx.beginPath();
-    ctx.arc(0, 0, tileSize * 0.44, 0, Math.PI * 2);
+    ctx.arc(0, 0, tileSize * (isEvolved ? 0.48 : 0.44), 0, Math.PI * 2);
     ctx.stroke();
+    if (isAwakened) {
+      ctx.rotate(-timeSec * 3.1);
+      ctx.fillStyle = ELEMENT_COLORS[def.element];
+      for (let i = 0; i < (isEvolved ? 4 : 2); i++) {
+        const a = (i * Math.PI * 2) / (isEvolved ? 4 : 2);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * tileSize * 0.46, Math.sin(a) * tileSize * 0.46, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 
@@ -402,18 +421,23 @@ function drawTrap(
     def.grade === 'legendary' ||
     def.grade === 'mythic' ||
     def.grade === 'ancient' ||
-    def.grade === 'transcendent';
+    def.grade === 'transcendent' ||
+    def.grade === 'demon' ||
+    def.grade === 'angel' ||
+    def.grade === 'god';
   ctx.lineWidth = isSelected ? 3 : isHighGrade ? 2.6 : 2;
-  if (isHighGrade || def.grade === 'epic') {
-    ctx.shadowColor = gradeColor;
+  if (isHighGrade || def.grade === 'epic' || isAwakened) {
+    ctx.shadowColor = isEvolved ? '#FDE047' : isAwakened ? '#F472B6' : gradeColor;
     ctx.shadowBlur =
-      def.grade === 'transcendent'
-        ? 16
+      def.grade === 'god' || isEvolved
+        ? 18
+        : def.grade === 'angel' || def.grade === 'demon' || def.grade === 'transcendent'
+        ? 15
         : def.grade === 'ancient' || def.grade === 'mythic'
-        ? 13
+        ? 12
         : def.grade === 'legendary'
-        ? 10
-        : 5;
+        ? 9
+        : 6;
   }
   ctx.beginPath();
   if (def.placement === 'path') {
@@ -465,27 +489,30 @@ function drawTrap(
   ctx.textBaseline = 'middle';
   ctx.fillText(String(trap.materialTier), -pad * 0.68, -pad * 0.68 + 0.5);
 
-  // Stylized grade-colored unit name plate at bottom of tile
-  const fontSize = Math.max(8, Math.min(11, Math.round(tileSize * 0.175)));
-  ctx.font = `700 ${fontSize}px sans-serif`;
-  const shortName = def.name.length > 6 ? `${def.name.slice(0, 6)}..` : def.name;
-  const textW = ctx.measureText(shortName).width;
-  const pillW = Math.min(tileSize * 1.08, textW + 8);
-  const pillH = fontSize + 4;
-  const pillY = pad * 0.62;
+  // Stylized grade-colored unit name plate at bottom of tile (hidden on tiny mobile tiles unless selected)
+  if (tileSize >= 28 || isSelected) {
+    const labelName = trap.displayName || def.name;
+    const fontSize = Math.max(8, Math.min(11, Math.round(tileSize * 0.175)));
+    ctx.font = `700 ${fontSize}px sans-serif`;
+    const shortName = labelName.length > 6 ? `${labelName.slice(0, 6)}..` : labelName;
+    const textW = ctx.measureText(shortName).width;
+    const pillW = Math.min(tileSize * 1.08, textW + 8);
+    const pillH = fontSize + 4;
+    const pillY = pad * 0.62;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  ctx.strokeStyle = gradeColor;
-  ctx.lineWidth = def.grade === 'legendary' ? 1.4 : 1;
-  ctx.beginPath();
-  ctx.roundRect(-pillW / 2, pillY, pillW, pillH, 4);
-  ctx.fill();
-  ctx.stroke();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.strokeStyle = isEvolved ? '#FDE047' : gradeColor;
+    ctx.lineWidth = def.grade === 'god' || isEvolved ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.roundRect(-pillW / 2, pillY, pillW, pillH, 4);
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.fillStyle = gradeColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(shortName, 0, pillY + pillH / 2 + 0.5);
+    ctx.fillStyle = isEvolved ? '#FEF08A' : gradeColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(shortName, 0, pillY + pillH / 2 + 0.5);
+  }
 
   ctx.restore();
 }
@@ -1076,9 +1103,15 @@ function drawTrapShape(
     case 'spark_coil':
     case 'storm_pylon':
     case 'thunder_emperor':
-    case 'ancient_arc': {
+    case 'ancient_arc':
+    case 'demon_volt_spire':
+    case 'zeus_throne': {
       const col =
-        shape === 'ancient_arc'
+        shape === 'zeus_throne'
+          ? '#FDE047'
+          : shape === 'demon_volt_spire'
+          ? '#EF4444'
+          : shape === 'ancient_arc'
           ? '#FB923C'
           : shape === 'thunder_emperor'
           ? '#FACC15'
@@ -1086,12 +1119,116 @@ function drawTrapShape(
           ? '#38BDF8'
           : '#22D3EE';
       ctx.strokeStyle = col;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = shape === 'zeus_throne' ? 3 : 2.4;
       ctx.beginPath();
       ctx.moveTo(r * 0.15, -r * 1.1);
       ctx.lineTo(-r * 0.4, -r * 0.05);
       ctx.lineTo(r * 0.2, -r * 0.05);
       ctx.lineTo(-r * 0.2, r * 1.05);
+      ctx.stroke();
+      break;
+    }
+    case 'volt_turret':
+    case 'cherub_prism':
+    case 'inferno_archfiend':
+    case 'solaris_deity': {
+      const col =
+        shape === 'solaris_deity'
+          ? '#FDE047'
+          : shape === 'inferno_archfiend'
+          ? '#EF4444'
+          : shape === 'cherub_prism'
+          ? '#BAE6FD'
+          : '#FACC15';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'shock_pad':
+    case 'hellgate_maw': {
+      ctx.fillStyle = shape === 'hellgate_maw' ? '#991B1B' : '#CA8A04';
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.85, -r * 0.85, r * 1.7, r * 1.7, 4);
+      ctx.fill();
+      ctx.strokeStyle = shape === 'hellgate_maw' ? '#FCA5A5' : '#FEF08A';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      break;
+    }
+    case 'plasma_katana':
+    case 'abyss_executioner':
+    case 'archangel_blade': {
+      ctx.rotate(-0.55);
+      ctx.strokeStyle =
+        shape === 'archangel_blade'
+          ? '#FEF08A'
+          : shape === 'abyss_executioner'
+          ? '#EF4444'
+          : '#FACC15';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.8);
+      ctx.lineTo(0, -r * 1.2);
+      ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(-r * 0.45, r * 0.35, r * 0.9, r * 0.18);
+      break;
+    }
+    case 'seraph_sniper': {
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.85, -Math.PI * 0.8, -Math.PI * 0.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.85);
+      ctx.lineTo(0, -r * 1.15);
+      ctx.stroke();
+      break;
+    }
+    case 'kronos_sanctum': {
+      ctx.strokeStyle = '#67E8F9';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -r * 0.6);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(r * 0.45, 0);
+      ctx.stroke();
+      break;
+    }
+    case 'pantheon_vault': {
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.8, -r * 0.7, r * 1.6, r * 1.4, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.font = `900 ${Math.max(10, Math.round(r))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('₩', 0, 1);
+      break;
+    }
+    case 'heavenly_choir': {
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.1);
+      ctx.lineTo(r * 0.85, r * 0.5);
+      ctx.lineTo(-r * 0.85, r * 0.5);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
       break;
     }
@@ -1434,6 +1571,34 @@ function drawEffect(ctx: CanvasRenderingContext2D, fx: EffectSnapshot, tileSize:
     ctx.shadowBlur = 5;
     ctx.globalAlpha = Math.min(1, fx.ttl * 1.8);
     ctx.fillText(fx.text, cx, cy - (0.65 - fx.ttl) * tileSize * 0.65);
+  } else if (fx.kind === 'skill_cast' || fx.kind === 'ultimate_cast') {
+    const isUlt = fx.kind === 'ultimate_cast';
+    const maxTtl = isUlt ? 0.9 : 0.6;
+    const progress = Math.max(0, Math.min(1, 1 - fx.ttl / maxTtl));
+    const alpha = Math.max(0, 1 - progress);
+    const rad = fx.radius * tileSize * (0.5 + progress * 0.6);
+
+    ctx.strokeStyle = isUlt ? '#FDE047' : fx.awakened ? '#F472B6' : color;
+    ctx.shadowColor = isUlt ? '#F59E0B' : glow;
+    ctx.shadowBlur = isUlt ? 22 : 14;
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.lineWidth = isUlt ? 4.5 : 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = isUlt ? '#FDE047' : color;
+    ctx.globalAlpha = alpha * (isUlt ? 0.22 : 0.14);
+    ctx.fill();
+
+    if (fx.text) {
+      ctx.shadowBlur = 4;
+      ctx.globalAlpha = Math.min(1, alpha * 1.4);
+      ctx.font = `900 ${Math.max(10, Math.round(tileSize * (isUlt ? 0.3 : 0.23)))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isUlt ? '#FEF08A' : '#FFFFFF';
+      ctx.fillText(fx.text, cx, cy - tileSize * 0.4 - progress * tileSize * 0.45);
+    }
   } else if (fx.kind === 'tower_hit') {
     const progress = Math.max(0, Math.min(1, 1 - fx.ttl / 0.35));
     const alpha = Math.max(0, 1 - progress);
@@ -1517,6 +1682,19 @@ function drawEnemy(
     ctx.fillStyle = '#FEF08A';
     ctx.arc(Math.cos(timeSec * 9) * r * 0.6, -r * 0.85, 1.8, 0, Math.PI * 2);
     ctx.fill();
+  }
+  if (enemy.shockRemaining > 0) {
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    const j = Math.sin(timeSec * 30) * r * 0.25;
+    ctx.moveTo(-r * 1.1, -r * 0.3 + j);
+    ctx.lineTo(-r * 0.7, 0);
+    ctx.lineTo(-r * 1.0, r * 0.3 - j);
+    ctx.moveTo(r * 1.1, -r * 0.3 - j);
+    ctx.lineTo(r * 0.7, 0);
+    ctx.lineTo(r * 1.0, r * 0.3 + j);
+    ctx.stroke();
   }
 
   // Body by style

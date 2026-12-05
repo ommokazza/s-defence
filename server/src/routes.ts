@@ -2,13 +2,17 @@ import { Router } from 'express';
 import { GachaTicketType } from '@s-defence/shared';
 import {
   activatePotion,
+  awakenUnit,
   buyTrapFromShop,
   claimLevelReward,
   completeTutorial,
+  evolveUnit,
   getOrCreatePlayer,
   getPlayerBySyncCode,
+  levelUpUnit,
   redeemPromoCode,
   refreshShopForPlayer,
+  transcendUnit,
   updateDeck,
   updateNickname,
   useGachaTicket,
@@ -119,6 +123,42 @@ apiRouter.post('/potions/activate', (req, res) => {
   try {
     const { playerId, kind } = req.body as { playerId: string; kind: 'gold' | 'xp' };
     res.json(activatePotion(playerId, kind));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/units/level-up', (req, res) => {
+  try {
+    const { playerId, trapId } = req.body as { playerId: string; trapId: string };
+    res.json(levelUpUnit(playerId, trapId));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/units/transcend', (req, res) => {
+  try {
+    const { playerId, trapId } = req.body as { playerId: string; trapId: string };
+    res.json(transcendUnit(playerId, trapId));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/units/awaken', (req, res) => {
+  try {
+    const { playerId, trapId } = req.body as { playerId: string; trapId: string };
+    res.json(awakenUnit(playerId, trapId));
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+apiRouter.post('/units/evolve', (req, res) => {
+  try {
+    const { playerId, trapId } = req.body as { playerId: string; trapId: string };
+    res.json(evolveUnit(playerId, trapId));
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }

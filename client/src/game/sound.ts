@@ -56,3 +56,14 @@ class SoundManager {
 }
 
 export const sound = new SoundManager();
+
+if (typeof window !== 'undefined') {
+  const unlock = () => {
+    sound.playPlace;
+    const ctx = (sound as unknown as { ensureCtx: () => AudioContext | null }).ensureCtx();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+}

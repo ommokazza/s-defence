@@ -1,10 +1,13 @@
 import {
   BossDropItem,
   GachaTicketType,
+  MaterialInventory,
   RelicDefinition,
   RelicType,
+  StageDefinition,
   UnitGrade,
 } from './types.js';
+import { ELEMENT_STONE_KEY } from './progression.js';
 
 export const SHOP_RESTOCK_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
 export const SHOP_SLOT_COUNT = 6;
@@ -18,40 +21,52 @@ export const GACHA_GRADE_ORDER: UnitGrade[] = [
   'mythic',
   'ancient',
   'transcendent',
+  'demon',
+  'angel',
+  'god',
 ];
 
 export const GACHA_RATES: Record<GachaTicketType, Record<UnitGrade, number>> = {
   normal: {
-    common: 48,
-    uncommon: 30,
-    rare: 16,
-    epic: 4.4,
-    legendary: 1.1,
-    mythic: 0.32,
-    ancient: 0.13,
-    transcendent: 0.05,
+    common: 44,
+    uncommon: 29,
+    rare: 17,
+    epic: 5.5,
+    legendary: 2.2,
+    mythic: 1.1,
+    ancient: 0.6,
+    transcendent: 0.35,
+    demon: 0.14,
+    angel: 0.08,
+    god: 0.03,
   },
   lucky: {
-    common: 18,
-    uncommon: 30,
-    rare: 34,
-    epic: 12.2,
-    legendary: 4.0,
-    mythic: 1.1,
-    ancient: 0.45,
-    transcendent: 0.25,
+    common: 14,
+    uncommon: 25,
+    rare: 32,
+    epic: 15.5,
+    legendary: 6.5,
+    mythic: 3.2,
+    ancient: 1.8,
+    transcendent: 1.05,
+    demon: 0.5,
+    angel: 0.3,
+    god: 0.15,
   },
 };
 
 export const SHOP_GRADE_RATES: Record<UnitGrade, number> = {
-  common: 45,
-  uncommon: 31,
-  rare: 18,
-  epic: 4.4,
-  legendary: 1.1,
-  mythic: 0.32,
-  ancient: 0.13,
-  transcendent: 0.05,
+  common: 44,
+  uncommon: 29,
+  rare: 17,
+  epic: 5.5,
+  legendary: 2.2,
+  mythic: 1.1,
+  ancient: 0.6,
+  transcendent: 0.35,
+  demon: 0.14,
+  angel: 0.08,
+  god: 0.03,
 };
 
 export const GACHA_DUPLICATE_REFUND: Record<UnitGrade, number> = {
@@ -63,6 +78,9 @@ export const GACHA_DUPLICATE_REFUND: Record<UnitGrade, number> = {
   mythic: 1200,
   ancient: 1900,
   transcendent: 2800,
+  demon: 4200,
+  angel: 6000,
+  god: 9000,
 };
 
 function rollFromTable(rates: Record<UnitGrade, number>, rand: number): UnitGrade {
@@ -72,7 +90,7 @@ function rollFromTable(rates: Record<UnitGrade, number>, rand: number): UnitGrad
     acc += rates[grade];
     if (pct < acc) return grade;
   }
-  return 'transcendent';
+  return 'god';
 }
 
 export function rollGachaGrade(ticketType: GachaTicketType, rand = Math.random()): UnitGrade {
@@ -208,4 +226,73 @@ export function rollBossDrop(bossTier: 'mid' | 'major' | 'final'): BossDropItem 
     amount: 1,
     rarity: 'common',
   };
+}
+
+export function rollBossTranscendenceStone(
+  stage: StageDefinition,
+  bossTier: 'mid' | 'major' | 'final',
+  rand = Math.random()
+): number {
+  if (stage.isCustom) return 0;
+  const base = stage.transcendenceStoneDropBase ?? 0;
+  if (base <= 0) return 0;
+  const tierMult = bossTier === 'final' ? 2.6 : bossTier === 'major' ? 1.6 : 0.7;
+  const chance = Math.min(0.85, base * tierMult);
+  return rand < chance ? (bossTier === 'final' && chance >= 0.45 ? 2 : 1) : 0;
+}
+
+export function computeStageClearMaterials(
+  stage: StageDefinition,
+  victory: boolean,
+  wavesCleared: number,
+  rand = Math.random()
+): Partial<MaterialInventory> {
+  if (stage.isCustom) return {};
+  const earned: Partial<MaterialInventory> = {};
+  const kind = stage.stageKind ?? 'normal';
+
+  if (kind === 'element_dungeon' && stage.dungeonElement) {
+    const stoneKey = ELEMENT_STONE_KEY[stage.dungeonElement];
+    if (victory) {
+      earned[stoneKey] = 4 + (rand < 0.5 ? 2 : 1);
+      if (rand < 0.35) earned.element_enhance_stone = 1;
+    } else if (wavesCleared >= 5) {
+      earned[stoneKey] = Math.floor(wavesCleared / 5);
+    }
+  } else if (kind === 'awakening_dungeon') {
+    if (victory) {
+      earned.awakening_stone = 2 + (rand < 0.4 ? 1 : 0);
+      earned.element_enhance_stone = 2 + (rand < 0.5 ? 1 : 0);
+      earned.transcendence_stone = 1;
+    } else if (wavesCleared >= 10) {
+      earned.awakening_stone = 1;
+      if (wavesCleared >= 15) earned.element_enhance_stone = 1;
+    }
+  } else if (kind === 'trial_power') {
+    if (victory) {
+      earned.token_power = 2;
+      earned.element_enhance_stone = 1;
+      earned.transcendence_stone = 1;
+    } else if (wavesCleared >= 10) {
+      earned.token_power = 1;
+    }
+  } else if (kind === 'trial_speed') {
+    if (victory) {
+      earned.token_speed = 2;
+      earned.element_enhance_stone = 1;
+      earned.transcendence_stone = 1;
+    } else if (wavesCleared >= 10) {
+      earned.token_speed = 1;
+    }
+  } else if (kind === 'trial_wisdom') {
+    if (victory) {
+      earned.token_wisdom = 2;
+      earned.element_enhance_stone = 1;
+      earned.transcendence_stone = 1;
+    } else if (wavesCleared >= 10) {
+      earned.token_wisdom = 1;
+    }
+  }
+
+  return earned;
 }

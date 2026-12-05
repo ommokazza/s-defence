@@ -249,7 +249,7 @@ export const CustomStageEditor: React.FC<CustomStageEditorProps> = ({
       onMouseUp={() => setIsPainting(false)}
       onMouseLeave={() => setIsPainting(false)}
     >
-      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="flex max-h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
@@ -347,8 +347,19 @@ export const CustomStageEditor: React.FC<CustomStageEditorProps> = ({
 
             {/* Grid Board */}
             <div
-              className="select-none overflow-auto rounded-xl border border-slate-800 p-3"
+              className="touch-none select-none overflow-auto rounded-xl border border-slate-800 p-2 sm:p-3"
               style={{ backgroundColor: theme.bg }}
+              onPointerUp={() => setIsPainting(false)}
+              onPointerCancel={() => setIsPainting(false)}
+              onPointerMove={(e) => {
+                if (!isPainting || (tool !== 'path' && tool !== 'erase')) return;
+                const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+                const gx = el?.dataset?.gx;
+                const gy = el?.dataset?.gy;
+                if (gx !== undefined && gy !== undefined) {
+                  applyToolAt(Number(gx), Number(gy));
+                }
+              }}
             >
               <div
                 className="mx-auto grid gap-[2px]"
@@ -373,14 +384,12 @@ export const CustomStageEditor: React.FC<CustomStageEditorProps> = ({
                     return (
                       <div
                         key={key}
-                        onMouseDown={() => {
+                        data-gx={x}
+                        data-gy={y}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
                           setIsPainting(true);
                           applyToolAt(x, y);
-                        }}
-                        onMouseEnter={() => {
-                          if (isPainting && (tool === 'path' || tool === 'erase')) {
-                            applyToolAt(x, y);
-                          }
                         }}
                         className="relative flex aspect-square cursor-pointer items-center justify-center rounded-[3px] text-[11px] font-black transition hover:brightness-125"
                         style={{

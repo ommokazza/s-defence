@@ -7,8 +7,9 @@ interface GameCanvasProps {
   selectedTrapDefId: string | null;
   selectedPlacedId: string | null;
   towerSelected: boolean;
+  pendingTouchTile?: { gx: number; gy: number } | null;
   myPlayerId: string;
-  onTileClick: (gx: number, gy: number) => void;
+  onTileClick: (gx: number, gy: number, isTouch?: boolean) => void;
 }
 
 export const GameCanvas: React.FC<GameCanvasProps> = ({
@@ -16,6 +17,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   selectedTrapDefId,
   selectedPlacedId,
   towerSelected,
+  pendingTouchTile,
   myPlayerId,
   onTileClick,
 }) => {
@@ -35,7 +37,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     selectedTrapDefId,
     selectedPlacedId,
     towerSelected,
-    hoverTile,
+    hoverTile: pendingTouchTile ?? hoverTile,
     myPlayerId,
   };
 
@@ -69,7 +71,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const eventToGrid = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const eventToGrid = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -86,12 +88,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   return (
     <canvas
       ref={canvasRef}
-      className="h-full w-full cursor-crosshair rounded-xl border border-slate-800 bg-slate-950 shadow-2xl"
-      onMouseMove={(e) => setHoverTile(eventToGrid(e))}
-      onMouseLeave={() => setHoverTile(null)}
-      onClick={(e) => {
+      className="h-full w-full touch-none select-none cursor-crosshair rounded-xl border border-slate-800 bg-slate-950 shadow-2xl"
+      onPointerMove={(e) => {
+        if (e.pointerType !== 'touch') {
+          setHoverTile(eventToGrid(e));
+        }
+      }}
+      onPointerLeave={() => setHoverTile(null)}
+      onPointerUp={(e) => {
         const g = eventToGrid(e);
-        if (g) onTileClick(g.gx, g.gy);
+        if (g) onTileClick(g.gx, g.gy, e.pointerType === 'touch');
       }}
     />
   );

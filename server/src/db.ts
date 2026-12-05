@@ -3,12 +3,22 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   BossDropItem,
+  DEFAULT_MATERIALS,
   GACHA_DUPLICATE_REFUND,
   GACHA_GRADE_ORDER,
   GachaTicketType,
+  getAwakeningRequirement,
+  getEvolutionRequirement,
+  getTranscendenceRequirement,
+  getUnitLevelUpCost,
   LEVEL_REWARDS,
+  MATERIAL_ITEM_META,
+  MaterialInventory,
   MAX_DECK_SIZE,
+  MAX_UNIT_LEVEL,
+  normalizeUnitProgress,
   PlayerProfile,
+  ProgressionMaterialKey,
   RelicType,
   rollGachaGrade,
   rollShopGrade,
@@ -20,6 +30,7 @@ import {
   TRAP_MAP,
   TRAPS,
   UnitGrade,
+  UnitProgress,
   xpNeededForLevel,
 } from '@s-defence/shared';
 
@@ -55,6 +66,8 @@ db.exec(`
     shop_cycle_id INTEGER NOT NULL DEFAULT 0,
     shop_slots TEXT NOT NULL DEFAULT '[]',
     tutorial_completed INTEGER NOT NULL DEFAULT 0,
+    materials TEXT NOT NULL DEFAULT '{}',
+    unit_progress TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
   );
 `);
@@ -71,6 +84,8 @@ ensureColumn('players', 'redeemed_codes', "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('players', 'shop_cycle_id', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('players', 'shop_slots', "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn('players', 'tutorial_completed', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('players', 'materials', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('players', 'unit_progress', "TEXT NOT NULL DEFAULT '{}'");
 
 interface PlayerRow {
   id: string;
@@ -93,6 +108,8 @@ interface PlayerRow {
   shop_cycle_id: number;
   shop_slots: string;
   tutorial_completed: number;
+  materials: string;
+  unit_progress: string;
 }
 
 const DEFAULT_RELICS: Record<RelicType, number> = {
@@ -193,6 +210,15 @@ function ensureShopSyncedForRow(row: PlayerRow, nowMs = Date.now()): ShopState {
 
 function rowToProfile(row: PlayerRow, nowMs = Date.now()): PlayerProfile {
   const parsedRelics = JSON.parse(row.relics || '{}') as Partial<Record<RelicType, number>>;
+  const parsedMaterials = JSON.parse(row.materials || '{}') as Partial<MaterialInventory>;
+  const rawProgress = JSON.parse(row.unit_progress || '{}') as Record<
+    string,
+    Partial<UnitProgress>
+  >;
+  const unitProgress: Record<string, UnitProgress> = {};
+  for (const [trapId, prog] of Object.entries(rawProgress)) {
+    unitProgress[trapId] = normalizeUnitProgress(prog);
+  }
   const shop = ensureShopSyncedForRow(row, nowMs);
   return {
     id: row.id,
@@ -217,6 +243,8 @@ function rowToProfile(row: PlayerRow, nowMs = Date.now()): PlayerProfile {
       activeXpBoost: row.active_xp_boost === 1,
     },
     relics: { ...DEFAULT_RELICS, ...parsedRelics },
+    materials: { ...DEFAULT_MATERIALS, ...parsedMaterials },
+    unitProgress,
   };
 }
 
@@ -257,8 +285,8 @@ export function createPlayer(nickname = '수호자', nowMs = Date.now()): Player
       lucky_gacha_tickets, redeemed_codes,
       unlocked_traps, deck_traps, claimed_rewards, gold_potions, xp_potions,
       active_gold_boost, active_xp_boost, relics,
-      shop_cycle_id, shop_slots, tutorial_completed, created_at
-    ) VALUES (?, ?, ?, 1, 0, 300, 1, 0, '[]', ?, ?, '[]', 0, 0, 0, 0, ?, ?, ?, 0, ?)
+      shop_cycle_id, shop_slots, tutorial_completed, materials, unit_progress, created_at
+    ) VALUES (?, ?, ?, 1, 0, 300, 1, 0, '[]', ?, ?, '[]', 0, 0, 0, 0, ?, ?, ?, 0, ?, '{}', ?)
   `);
   stmt.run(
     id,
@@ -269,6 +297,7 @@ export function createPlayer(nickname = '수호자', nowMs = Date.now()): Player
     JSON.stringify(DEFAULT_RELICS),
     cycleId,
     JSON.stringify(initialSlots),
+    JSON.stringify(DEFAULT_MATERIALS),
     new Date(nowMs).toISOString()
   );
   return getPlayer(id, nowMs)!;
@@ -474,7 +503,160 @@ export function redeemPromoCode(playerId: string, rawCode: string): RedeemCodeRe
     };
   }
 
+  if (code === 'dbtldnjs') {
+    if (profile.redeemedCodes.includes('dbtldnjs')) {
+      throw new Error('이미 사용한 코드입니다.');
+    }
+    const rewardTraps = TRAPS.filter(
+      (t) => t.grade === 'transcendent' || t.grade === 'god'
+    ).map((t) => t.id);
+    const newlyUnlocked = rewardTraps.filter((id) => !profile.unlockedTrapIds.includes(id));
+    const nextUnlocked = Array.from(new Set([...profile.unlockedTrapIds, ...rewardTraps]));
+    const nextDeck = [...profile.deckTrapIds];
+    for (const id of rewardTraps) {
+      if (nextDeck.length >= MAX_DECK_SIZE) break;
+      if (!nextDeck.includes(id)) nextDeck.push(id);
+    }
+    const nextCodes = [...profile.redeemedCodes, 'dbtldnjs'];
+    db.prepare(
+      'UPDATE players SET unlocked_traps = ?, deck_traps = ?, redeemed_codes = ? WHERE id = ?'
+    ).run(
+      JSON.stringify(nextUnlocked),
+      JSON.stringify(nextDeck),
+      JSON.stringify(nextCodes),
+      playerId
+    );
+    return {
+      profile: getPlayer(playerId)!,
+      message: `코드 적용 완료! 모든 초월·신 등급 유닛 ${rewardTraps.length}종(신규 ${newlyUnlocked.length}종)이 지급되었습니다.`,
+    };
+  }
+
   throw new Error('유효하지 않은 코드입니다.');
+}
+
+function assertOwnedUnit(profile: PlayerProfile, trapId: string) {
+  const def = TRAP_MAP[trapId];
+  if (!def) throw new Error('존재하지 않는 유닛입니다.');
+  if (!profile.unlockedTrapIds.includes(trapId)) {
+    throw new Error('보유하지 않은 유닛입니다.');
+  }
+  return def;
+}
+
+function consumeGrowthCost(
+  profile: PlayerProfile,
+  goldCost: number,
+  materialsCost: Partial<MaterialInventory>
+): { nextGold: number; nextMaterials: MaterialInventory } {
+  if (profile.lobbyGold < goldCost) {
+    throw new Error(`로비 골드가 부족합니다. (필요: ${goldCost.toLocaleString()}G)`);
+  }
+  const nextMaterials = { ...profile.materials };
+  for (const [key, reqAmt] of Object.entries(materialsCost) as Array<
+    [ProgressionMaterialKey, number]
+  >) {
+    if (!reqAmt || reqAmt <= 0) continue;
+    const have = nextMaterials[key] ?? 0;
+    if (have < reqAmt) {
+      const meta = MATERIAL_ITEM_META[key];
+      throw new Error(`${meta.name}이(가) 부족합니다. (보유 ${have} / 필요 ${reqAmt})`);
+    }
+    nextMaterials[key] = have - reqAmt;
+  }
+  return {
+    nextGold: profile.lobbyGold - goldCost,
+    nextMaterials,
+  };
+}
+
+function saveUnitGrowth(
+  playerId: string,
+  nextGold: number,
+  nextMaterials: MaterialInventory,
+  nextProgressMap: Record<string, UnitProgress>
+): PlayerProfile {
+  db.prepare(
+    'UPDATE players SET lobby_gold = ?, materials = ?, unit_progress = ? WHERE id = ?'
+  ).run(nextGold, JSON.stringify(nextMaterials), JSON.stringify(nextProgressMap), playerId);
+  return getPlayer(playerId)!;
+}
+
+export function levelUpUnit(playerId: string, trapId: string): PlayerProfile {
+  const profile = getPlayer(playerId);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  const def = assertOwnedUnit(profile, trapId);
+  const current = normalizeUnitProgress(profile.unitProgress[trapId]);
+  const cost = getUnitLevelUpCost(def.grade, current.level);
+  if (cost === null) {
+    throw new Error(`이미 최대 레벨(Lv.${MAX_UNIT_LEVEL})에 도달했습니다.`);
+  }
+  const { nextGold, nextMaterials } = consumeGrowthCost(profile, cost, {});
+  const nextProgressMap = {
+    ...profile.unitProgress,
+    [trapId]: { ...current, level: current.level + 1 },
+  };
+  return saveUnitGrowth(playerId, nextGold, nextMaterials, nextProgressMap);
+}
+
+export function transcendUnit(playerId: string, trapId: string): PlayerProfile {
+  const profile = getPlayer(playerId);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  const def = assertOwnedUnit(profile, trapId);
+  const current = normalizeUnitProgress(profile.unitProgress[trapId]);
+  if (current.level < MAX_UNIT_LEVEL) {
+    throw new Error(`초월하려면 먼저 유닛 레벨 ${MAX_UNIT_LEVEL}을 달성해야 합니다.`);
+  }
+  const req = getTranscendenceRequirement(def.grade, current.transcendence, def.element);
+  if (!req) {
+    throw new Error('이미 최대 초월(III) 단계입니다.');
+  }
+  const { nextGold, nextMaterials } = consumeGrowthCost(profile, req.gold, req.materials);
+  const nextProgressMap = {
+    ...profile.unitProgress,
+    [trapId]: { ...current, transcendence: req.targetTier },
+  };
+  return saveUnitGrowth(playerId, nextGold, nextMaterials, nextProgressMap);
+}
+
+export function awakenUnit(playerId: string, trapId: string): PlayerProfile {
+  const profile = getPlayer(playerId);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  const def = assertOwnedUnit(profile, trapId);
+  const current = normalizeUnitProgress(profile.unitProgress[trapId]);
+  if (current.transcendence < 3) {
+    throw new Error('각성하려면 먼저 초월 III을 달성해야 합니다.');
+  }
+  if (current.awakened) {
+    throw new Error('이미 각성이 완료된 유닛입니다.');
+  }
+  const req = getAwakeningRequirement(def.grade, def.element);
+  const { nextGold, nextMaterials } = consumeGrowthCost(profile, req.gold, req.materials);
+  const nextProgressMap = {
+    ...profile.unitProgress,
+    [trapId]: { ...current, awakened: true },
+  };
+  return saveUnitGrowth(playerId, nextGold, nextMaterials, nextProgressMap);
+}
+
+export function evolveUnit(playerId: string, trapId: string): PlayerProfile {
+  const profile = getPlayer(playerId);
+  if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
+  const def = assertOwnedUnit(profile, trapId);
+  const current = normalizeUnitProgress(profile.unitProgress[trapId]);
+  if (!current.awakened) {
+    throw new Error('진화하려면 먼저 각성을 완료해야 합니다.');
+  }
+  if (current.evolved) {
+    throw new Error('이미 진화가 완료된 유닛입니다.');
+  }
+  const req = getEvolutionRequirement(def.grade);
+  const { nextGold, nextMaterials } = consumeGrowthCost(profile, req.gold, req.materials);
+  const nextProgressMap = {
+    ...profile.unitProgress,
+    [trapId]: { ...current, evolved: true },
+  };
+  return saveUnitGrowth(playerId, nextGold, nextMaterials, nextProgressMap);
 }
 
 export function deletePlayer(playerId: string): void {
@@ -504,7 +686,8 @@ export function applyGameRewards(
   playerId: string,
   baseLobbyGold: number,
   baseXp: number,
-  drops: BossDropItem[]
+  drops: BossDropItem[],
+  materialsEarned: Partial<MaterialInventory> = {}
 ): { profile: PlayerProfile; finalGold: number; finalXp: number } {
   const profile = getPlayer(playerId);
   if (!profile) throw new Error('플레이어를 찾을 수 없습니다.');
@@ -524,6 +707,7 @@ export function applyGameRewards(
   let tickets = profile.gachaTickets;
   let luckyTickets = profile.luckyGachaTickets;
   const relics = { ...profile.relics };
+  const materials = { ...profile.materials };
 
   for (const drop of drops) {
     if (drop.kind === 'gold_potion') goldPotions += drop.amount;
@@ -532,6 +716,14 @@ export function applyGameRewards(
     else if (drop.kind === 'lucky_gacha_ticket') luckyTickets += drop.amount;
     else if (drop.kind === 'relic' && drop.relicType) {
       relics[drop.relicType] = (relics[drop.relicType] || 0) + drop.amount;
+    }
+  }
+
+  for (const [k, amt] of Object.entries(materialsEarned) as Array<
+    [ProgressionMaterialKey, number]
+  >) {
+    if (amt && amt > 0) {
+      materials[k] = (materials[k] || 0) + amt;
     }
   }
 
@@ -546,7 +738,8 @@ export function applyGameRewards(
       xp_potions = ?,
       active_gold_boost = 0,
       active_xp_boost = 0,
-      relics = ?
+      relics = ?,
+      materials = ?
     WHERE id = ?
   `).run(
     level,
@@ -557,6 +750,7 @@ export function applyGameRewards(
     goldPotions,
     xpPotions,
     JSON.stringify(relics),
+    JSON.stringify(materials),
     playerId
   );
 

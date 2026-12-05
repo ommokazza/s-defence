@@ -73,7 +73,7 @@ const STEPS: TutorialStep[] = [
     ),
   },
   {
-    title: `덱 편성 (최대 ${MAX_DECK_SIZE}개) & 8단계 등급 체계`,
+    title: `덱 편성 (최대 ${MAX_DECK_SIZE}개) & 11단계 등급 체계`,
     badge: '3 / 5 · 덱과 등급',
     icon: <Layers className="h-6 w-6 text-sky-400" />,
     body: (
@@ -117,7 +117,9 @@ const STEPS: TutorialStep[] = [
           • <strong>장갑</strong> → 저격(방어관통)·원소 / <strong>마법저항</strong> → 물리·베기 /{' '}
           <strong>재생</strong> → 화상·독·약화(재생 70% 감소)
           <br />• <strong>냉기 + 물리 = 쇄빙(+25% 피해)</strong> ·{' '}
-          <strong>화상 + 독 = 화독(+20% 지속 피해)</strong>
+          <strong>화상 + 독 = 화독(+20%)</strong> ·{' '}
+          <strong>전기 + 냉기 = 초전도(+30%·마비)</strong> ·{' '}
+          <strong>전기 + 화상 = 과부하(폭발)</strong>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
           <div className="mb-1 font-bold text-emerald-300">3. 7단계 재질 강화 & 조기 웨이브 보너스</div>
@@ -168,8 +170,8 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({ open, onFinish
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
-      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4 backdrop-blur-sm">
+      <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-slate-900 shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/60 px-5 py-3.5">
           <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-xs font-bold text-amber-300">
@@ -185,7 +187,7 @@ export const TutorialOverlay: React.FC<TutorialOverlayProps> = ({ open, onFinish
         </div>
 
         {/* Body */}
-        <div className="p-6">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           <div className="mb-4 flex items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-950">
               {step.icon}

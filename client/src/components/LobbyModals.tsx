@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   GACHA_GRADE_ORDER,
   GACHA_RATES,
+  getUnitDisplayName,
   GRADE_META,
   LEVEL_REWARDS,
   MAX_DECK_SIZE,
+  normalizeUnitProgress,
   PlayerProfile,
   RELIC_LIST,
   SHOP_GRADE_RATES,
@@ -122,8 +124,8 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-2 sm:p-4 backdrop-blur-sm">
+      <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2 text-lg font-bold text-amber-300">
             {tab === 'shop' && <ShoppingBag className="h-5 w-5" />}
@@ -168,7 +170,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                     3시간마다 전체 재입고 (중복 없는 미보유 유닛 진열)
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    에픽·전설·신화·고대·초월 유닛은 낮은 확률로 특별 입고됩니다.
+                    에픽 이상 고등급(악마·천사·신 포함)은 낮은 확률로 특별 입고됩니다.
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-slate-950/80 px-3 py-1.5 font-mono text-sm font-bold text-amber-200">
@@ -179,14 +181,14 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
 
               {/* Shop grade drop rates */}
               <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
-                <div className="grid min-w-[560px] grid-cols-8 border-b border-slate-800 bg-slate-900/90 px-2.5 py-1 text-[10px] font-bold">
+                <div className="grid min-w-[720px] grid-cols-11 border-b border-slate-800 bg-slate-900/90 px-2.5 py-1 text-[10px] font-bold">
                   {GACHA_GRADE_ORDER.map((g) => (
                     <span key={g} className="text-center" style={{ color: GRADE_META[g].color }}>
                       {GRADE_META[g].label}
                     </span>
                   ))}
                 </div>
-                <div className="grid min-w-[560px] grid-cols-8 px-2.5 py-1 text-[11px]">
+                <div className="grid min-w-[720px] grid-cols-11 px-2.5 py-1 text-[11px]">
                   {GACHA_GRADE_ORDER.map((g) => (
                     <span key={g} className="text-center font-mono text-slate-300">
                       {SHOP_GRADE_RATES[g]}%
@@ -257,6 +259,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                 const trap = TRAP_MAP[id];
                 if (!trap) return null;
                 const equipped = profile.deckTrapIds.includes(id);
+                const prog = normalizeUnitProgress(profile.unitProgress[id]);
                 return (
                   <button
                     key={id}
@@ -269,7 +272,12 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                     }`}
                   >
                     <div className="flex w-full items-center justify-between">
-                      <span className="font-bold text-white">{trap.name}</span>
+                      <span
+                        className="font-bold"
+                        style={{ color: GRADE_META[trap.grade].color }}
+                      >
+                        {getUnitDisplayName(trap, prog)}
+                      </span>
                       <span
                         className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold ${
                           equipped
@@ -281,7 +289,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                         {equipped ? '장착됨' : '미장착'}
                       </span>
                     </div>
-                    <TrapBadges trap={trap} />
+                    <TrapBadges trap={trap} progress={prog} />
                     <p className="text-xs text-slate-400">{trap.description}</p>
                   </button>
                 );
@@ -352,9 +360,9 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                   </div>
                 </div>
 
-                {/* Grade probability table (8 grades) */}
+                {/* Grade probability table (11 grades) */}
                 <div className="mb-4 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
-                  <div className="grid min-w-[620px] grid-cols-9 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] font-bold text-slate-400">
+                  <div className="grid min-w-[780px] grid-cols-12 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] font-bold text-slate-400">
                     <span>뽑기권</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center" style={{ color: GRADE_META[g].color }}>
@@ -362,7 +370,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                       </span>
                     ))}
                   </div>
-                  <div className="grid min-w-[620px] grid-cols-9 border-b border-slate-800/60 px-3 py-1.5 text-xs">
+                  <div className="grid min-w-[780px] grid-cols-12 border-b border-slate-800/60 px-3 py-1.5 text-xs">
                     <span className="font-semibold text-fuchsia-300">일반</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center font-mono text-slate-200">
@@ -370,7 +378,7 @@ export const LobbyModals: React.FC<LobbyModalsProps> = ({
                       </span>
                     ))}
                   </div>
-                  <div className="grid min-w-[620px] grid-cols-9 px-3 py-1.5 text-xs">
+                  <div className="grid min-w-[780px] grid-cols-12 px-3 py-1.5 text-xs">
                     <span className="font-semibold text-amber-300">행운</span>
                     {GACHA_GRADE_ORDER.map((g) => (
                       <span key={g} className="text-center font-mono font-bold text-amber-200">
