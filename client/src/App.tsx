@@ -339,9 +339,10 @@ export function App() {
               </label>
               <input
                 value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                placeholder="친구의 6자리 방 코드 입력 (선택)"
-                maxLength={6}
+                onChange={(e) => setJoinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                inputMode="numeric"
+                placeholder="친구의 4자리 숫자 방 코드 입력 (선택)"
+                maxLength={4}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white placeholder:text-slate-600"
               />
             </div>
