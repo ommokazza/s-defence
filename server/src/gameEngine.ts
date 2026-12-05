@@ -171,7 +171,7 @@ export class GameEngine {
   public towerHpLevel = 0;
   private readonly towerMaxUpgradeLevel = 10;
   private towerCooldownTimer = 0;
-  public gameSpeed: 1 | 2 = 1;
+  public gameSpeed: 1 | 2 | 3 = 1;
 
   public players: GamePlayerState[] = [];
   private playerRelics: Record<string, Record<RelicType, number>> = {};
@@ -278,8 +278,10 @@ export class GameEngine {
     this.bannerTimer = 4.5;
   }
 
-  public setSpeed(speed: 1 | 2): void {
-    this.gameSpeed = speed;
+  public setSpeed(speed: 1 | 2 | 3): void {
+    if (speed === 1 || speed === 2 || speed === 3) {
+      this.gameSpeed = speed;
+    }
   }
 
   public placeTrap(playerId: string, trapId: string, gx: number, gy: number): void {
@@ -629,13 +631,20 @@ export class GameEngine {
 
   public step(rawDt: number): void {
     if (this.status !== 'playing') return;
-    const dt = rawDt * this.gameSpeed;
-    this.elapsedTime += dt;
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= rawDt;
       if (this.bannerTimer <= 0) this.bannerText = null;
     }
+
+    for (let s = 0; s < this.gameSpeed; s++) {
+      if (this.status !== 'playing') break;
+      this.stepSubTick(rawDt);
+    }
+  }
+
+  private stepSubTick(dt: number): void {
+    this.elapsedTime += dt;
 
     // Effects decay
     for (let i = this.effects.length - 1; i >= 0; i--) {

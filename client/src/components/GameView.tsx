@@ -55,7 +55,7 @@ interface GameViewProps {
   onCallNextWave: () => void;
   onExpandLimit: () => void;
   onUpgradeTower: (stat: TowerUpgradeStat) => void;
-  onSetSpeed: (speed: 1 | 2) => void;
+  onSetSpeed: (speed: 1 | 2 | 3) => void;
   onExitToLobby: () => void;
 }
 
@@ -301,12 +301,17 @@ export const GameView: React.FC<GameViewProps> = ({
             )}
 
           <button
-            onClick={() => onSetSpeed(snapshot.gameSpeed === 1 ? 2 : 1)}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
-              snapshot.gameSpeed === 2
+            onClick={() =>
+              onSetSpeed(snapshot.gameSpeed === 1 ? 2 : snapshot.gameSpeed === 2 ? 3 : 1)
+            }
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+              snapshot.gameSpeed === 3
+                ? 'border-rose-400 bg-rose-500/25 text-rose-200'
+                : snapshot.gameSpeed === 2
                 ? 'border-amber-400 bg-amber-500/20 text-amber-300'
                 : 'border-slate-700 bg-slate-800 text-slate-300'
             }`}
+            title="클릭하여 1x → 2x → 3x 전투 속도 전환"
           >
             <FastForward className="h-3.5 w-3.5" />
             {snapshot.gameSpeed}x

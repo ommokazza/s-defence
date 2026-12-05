@@ -531,7 +531,7 @@ export interface GameSnapshot {
   effects: EffectSnapshot[];
   bossDropsEarned: BossDropItem[];
   bannerText: string | null;
-  gameSpeed: 1 | 2;
+  gameSpeed: 1 | 2 | 3;
   resultSummary?: {
     victory: boolean;
     wavesCleared: number;
@@ -559,7 +559,7 @@ export type ClientWsMessage =
   | { type: 'call_next_wave'; playerId: string }
   | { type: 'expand_trap_limit'; playerId: string }
   | { type: 'upgrade_tower'; playerId: string; stat: TowerUpgradeStat }
-  | { type: 'set_speed'; playerId: string; speed: 1 | 2 };
+  | { type: 'set_speed'; playerId: string; speed: 1 | 2 | 3 };
 
 export type ServerWsMessage =
   | { type: 'room_joined'; roomCode: string; playerId: string; playerIndex: 0 | 1 }

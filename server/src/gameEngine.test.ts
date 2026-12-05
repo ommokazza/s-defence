@@ -766,4 +766,24 @@ describe('GameEngine Core Rules', () => {
       deletePlayer(p.id);
     }
   });
+
+  it('supports 1x, 2x, and 3x battle speed via sub-stepped simulation', () => {
+    const engine = new GameEngine('ROOM14', 'stage_1', 'solo');
+    engine.addPlayer(makeProfile('p1'));
+    engine.startGame();
+
+    engine.setSpeed(3);
+    assert.equal(engine.gameSpeed, 3);
+    assert.equal(engine.getSnapshot().gameSpeed, 3);
+
+    // 5 seconds real time at 3x = 15s prep -> enters wave 1 combat!
+    for (let i = 0; i < 100; i++) engine.step(0.05);
+    assert.equal(engine.phase, 'combat');
+    assert.equal(engine.wave, 1);
+
+    // 1 second real time at 3x = 3s combat -> +3 passive gold
+    const goldBefore = engine.players[0].gold;
+    for (let i = 0; i < 20; i++) engine.step(0.05);
+    assert.equal(engine.players[0].gold, goldBefore + 3);
+  });
 });
