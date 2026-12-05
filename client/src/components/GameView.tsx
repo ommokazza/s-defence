@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   EnemyTrait,
   GameSnapshot,
@@ -89,6 +89,75 @@ export const GameView: React.FC<GameViewProps> = ({
   );
 
   const selectedPlacedDef = selectedPlaced ? TRAP_MAP[selectedPlaced.trapId] : null;
+
+  useEffect(() => {
+    if (snapshot.status !== 'playing') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.code === 'KeyU') {
+        if (
+          selectedPlaced &&
+          selectedPlaced.ownerId === myPlayerId &&
+          selectedPlaced.upgradeCost !== null &&
+          me &&
+          me.gold >= selectedPlaced.upgradeCost
+        ) {
+          e.preventDefault();
+          onUpgradeTrap(selectedPlaced.id);
+        }
+        return;
+      }
+
+      if (e.code === 'Escape') {
+        setSelectedTrapDefId(null);
+        setSelectedPlacedId(null);
+        setTowerSelected(false);
+        setPendingTouchTile(null);
+        return;
+      }
+
+      if (e.code === 'KeyF') {
+        e.preventDefault();
+        onSetSpeed(snapshot.gameSpeed === 1 ? 2 : snapshot.gameSpeed === 2 ? 3 : 1);
+        return;
+      }
+
+      if (e.code === 'Space') {
+        if (snapshot.canCallNextWave) {
+          e.preventDefault();
+          onCallNextWave();
+        }
+        return;
+      }
+
+      if (e.code.startsWith('Digit') && me) {
+        const idx = Number(e.code.slice(5)) - 1;
+        if (idx >= 0 && idx < me.deckTrapIds.length) {
+          const targetTrapId = me.deckTrapIds[idx];
+          setSelectedTrapDefId((prev) => (prev === targetTrapId ? null : targetTrapId));
+          setSelectedPlacedId(null);
+          setTowerSelected(false);
+          setPendingTouchTile(null);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    snapshot.status,
+    snapshot.gameSpeed,
+    snapshot.canCallNextWave,
+    selectedPlaced,
+    myPlayerId,
+    me,
+    onUpgradeTrap,
+    onSetSpeed,
+    onCallNextWave,
+  ]);
 
   const handleTileClick = (gx: number, gy: number, isTouch?: boolean) => {
     if (towerCoord && gx === towerCoord.x && gy === towerCoord.y) {
@@ -658,7 +727,7 @@ export const GameView: React.FC<GameViewProps> = ({
                       <ArrowUpCircle className="h-4 w-4" />
                       {selectedPlaced.materialTier === 3 ? '★ 대폭 강화! ' : ''}
                       {MATERIALS[(selectedPlaced.materialTier + 1) as 2 | 3 | 4 | 5 | 6 | 7].name}
-                      로 업그레이드 ({selectedPlaced.upgradeCost}G)
+                      로 업그레이드 ({selectedPlaced.upgradeCost}G) [U]
                     </button>
                   ) : (
                     <div className="rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 py-2 text-center text-xs font-bold text-fuchsia-300">
@@ -706,6 +775,13 @@ export const GameView: React.FC<GameViewProps> = ({
                     <span className="text-orange-300">화독(+20%)</span>.
                   </li>
                   <li>• 준비 완료 시 상단 웨이브 즉시 시작으로 보너스 골드를 챙기세요!</li>
+                  <li>
+                    • <span className="text-amber-300">키보드 단축키</span>: <kbd className="rounded bg-slate-800 px-1 text-slate-200">U</kbd> 즉시 업그레이드 ·{' '}
+                    <kbd className="rounded bg-slate-800 px-1 text-slate-200">1~7</kbd> 덱 선택 ·{' '}
+                    <kbd className="rounded bg-slate-800 px-1 text-slate-200">F</kbd> 배속 ·{' '}
+                    <kbd className="rounded bg-slate-800 px-1 text-slate-200">Space</kbd> 웨이브 시작 ·{' '}
+                    <kbd className="rounded bg-slate-800 px-1 text-slate-200">Esc</kbd> 해제
+                  </li>
                 </ul>
               </div>
               {snapshot.bossDropsEarned.length > 0 && (
